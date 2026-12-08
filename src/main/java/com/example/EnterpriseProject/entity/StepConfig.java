@@ -56,6 +56,11 @@ public class StepConfig {
     @Column(name = "is_sfc_station", length = 10)
     private BooleanFlag isSfcStation = BooleanFlag.FALSE;
 
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_auto_line")
+    private BooleanFlag isAutoLine = BooleanFlag.FALSE;
+
     @Column(name = "main_key", length = 100)
     private String mainKey;
 
@@ -81,4 +86,3 @@ public class StepConfig {
     @Column(name = "upload_data_mode")
     private Integer uploadDataMode = 0;
 }
-

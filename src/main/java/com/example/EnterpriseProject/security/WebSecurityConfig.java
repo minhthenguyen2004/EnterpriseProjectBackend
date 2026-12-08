@@ -68,14 +68,6 @@ public class WebSecurityConfig {
                 .requestMatchers("/swagger-resources/**", "/configuration/**", "/webjars/**").permitAll()
                 .requestMatchers("/favicon.ico", "/error").permitAll()
                 .requestMatchers("/api/admin/**").hasAnyRole("ADMIN", "MANAGER", "EMPLOYEE")
-                .requestMatchers("/api/ODMMachine/**", "/test1/api/ODMMachine/**").permitAll()
-
-                //Test
-                .requestMatchers("/api/machines/**", "/api/simulator/**").permitAll()
-
-                .requestMatchers("/test1/api/machines/**", "/test1/api/simulator/**").permitAll()
-                .requestMatchers("/api/test/**").permitAll()
-                .requestMatchers("/images/**").permitAll()
                 .anyRequest().authenticated());
 
         http.csrf(csrf -> csrf.disable());

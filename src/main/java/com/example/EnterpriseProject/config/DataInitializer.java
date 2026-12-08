@@ -1,6 +1,7 @@
 package com.example.EnterpriseProject.config;
 
 import com.example.EnterpriseProject.entity.*;
+import com.example.EnterpriseProject.repository.MachineStatusRepository;
 import com.example.EnterpriseProject.repository.RoleRepository;
 import com.example.EnterpriseProject.repository.UserRepository;
 import com.example.EnterpriseProject.enums.RoleName;
@@ -12,6 +13,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Instant;
 import java.util.*;
 
 @Configuration
@@ -42,23 +44,10 @@ public class DataInitializer {
             "Phòng Nhân Sự", "Phòng Marketing", "Phòng Chăm Sóc Khách Hàng"
     };
 
-    private static final String[] STEPS = {
-            "STEP01", "STEP02", "STEP03", "STEP04", "STEP05",
-            "STEP06", "STEP07", "STEP08", "STEP09", "STEP10"
-    };
-
-    private static final String[] GROUP_NAMES = {
-            "SCANNER_BARCODE", "ASSY_STIFFENER", "AUTO_SCREW_01", "AUTO_SCREW_02", "PRESS_FIT",
-            "ASSY_COOLING", "DISPENSING_TIM", "AOI_INSPECTION", "EOL_TEST", "UNLOAD_PACKING"
-    };
-
-    private static final double[] CYCLE_TIMES = {
-            8.5, 14.0, 12.5, 12.0, 11.0, 15.0, 16.5, 9.0, 18.0, 10.0
-    };
-
     @Bean
     public CommandLineRunner initData(RoleRepository roleRepository,
                                       UserRepository userRepository,
+                                      MachineStatusRepository machineStatusRepository,
                                       PasswordEncoder passwordEncoder
                                       ) {
         return args -> {
@@ -103,7 +92,6 @@ public class DataInitializer {
 
             // 3. Initialize 100 mock user accounts
             generate100MockUsers(userRepository, defaultEncodedPassword, adminRole, managerRole, employeeRole, userRole);
-
         };
     }
 
@@ -160,6 +148,7 @@ public class DataInitializer {
             logger.info(">>> Successfully generated and saved {} mock accounts (CARD101 -> CARD200)", toSave.size());
         }
     }
+
 
     private User buildMockUser(int index,
                                String cardId,

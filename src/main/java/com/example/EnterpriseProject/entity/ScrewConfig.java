@@ -86,11 +86,13 @@ public class ScrewConfig {
     private String unitAngle;
 
     @Builder.Default
-    @Column(name = "is_require")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_require", length = 10)
     private BooleanFlag isRequire = BooleanFlag.TRUE;
 
     @Builder.Default
-    @Column(name = "is_active")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_active", length = 10)
     private BooleanFlag isActive = BooleanFlag.TRUE;
 
     @Column(name = "updated_time")

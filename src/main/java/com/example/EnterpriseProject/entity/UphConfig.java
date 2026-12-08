@@ -6,9 +6,12 @@ import lombok.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 
+
 /**
  * Định mức sản lượng & chu kỳ chuẩn
  */
+
+
 @Entity
 @Table(name = "uph_configs")
 @Getter
@@ -46,8 +49,8 @@ public class UphConfig {
     private BigDecimal targetCycleTime = new BigDecimal("36.00");
 
     @Builder.Default
-    @Column(name = "warning_threshold")
-    private Integer warningThreshold = 0;
+    @Column(name = "warning_threshold", precision = 5, scale = 2)
+    private BigDecimal warningThreshold = BigDecimal.ZERO;
 
     @Builder.Default
     @Column(name = "is_active")

@@ -50,22 +50,27 @@ public class ProductConfig {
     private String valueType = "string";
 
     @Builder.Default
-    @Column(name = "is_active")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_active", length = 10)
     private BooleanFlag isActive = BooleanFlag.TRUE;
 
     @Builder.Default
-    @Column(name = "is_require")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_require", length = 10)
     private BooleanFlag isRequire = BooleanFlag.TRUE;
 
     @Builder.Default
-    @Column(name = "is_verify")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_verify", length = 10)
     private BooleanFlag isVerify = BooleanFlag.FALSE;
 
     @Builder.Default
-    @Column(name = "is_by_pass")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_by_pass", length = 10)
     private BooleanFlag isByPass = BooleanFlag.FALSE;
 
     @Builder.Default
-    @Column(name = "is_sfc")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_sfc", length = 10)
     private BooleanFlag isSfc = BooleanFlag.FALSE;
 }

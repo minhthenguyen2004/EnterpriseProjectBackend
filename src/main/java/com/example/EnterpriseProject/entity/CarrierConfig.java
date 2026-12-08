@@ -57,7 +57,8 @@ public class CarrierConfig {
     private String fixedScheduleTimes;
 
     @Builder.Default
-    @Column(name = "is_active")
+    @Enumerated(EnumType.STRING)
+    @Column(name = "is_active", length = 10)
     private BooleanFlag isActive = BooleanFlag.TRUE;
 
     @Column(name = "description", length = 255)
