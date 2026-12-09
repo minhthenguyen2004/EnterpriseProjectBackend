@@ -45,4 +45,8 @@ public interface SnDetailDataRepository extends JpaRepository<SnDetailData, Long
             @Param("carrierCode") String carrierCode,
             @Param("serialNumber") String serialNumber,
             @Param("step") Integer step);
+    @Query("SELECT d FROM SnDetailData d JOIN FETCH d.snDetail s " +
+            "WHERE LOWER(d.value) = LOWER(:value) " +
+            "ORDER BY s.inStationTime DESC, d.id DESC")
+    List<SnDetailData> findByKeypartValue(@Param("value") String value);
 }

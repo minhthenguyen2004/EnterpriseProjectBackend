@@ -97,11 +97,6 @@ public class MachineConfigServiceImpl implements MachineConfigService {
     @Override
     @Transactional
     public MachineConfigSummaryDto createMachineConfig(MachineConfigUpsertRequest request) {
-        String normalizedIp = trimToNull(request.getStationIp());
-        if (normalizedIp != null && machineConfigRepository.existsByStationIp(normalizedIp)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Station IP already exists: " + normalizedIp);
-        }
-
         MachineConfig entity = new MachineConfig();
         applyRequest(entity, request);
         MachineConfig saved = machineConfigRepository.save(entity);
@@ -124,11 +119,6 @@ public class MachineConfigServiceImpl implements MachineConfigService {
     @Transactional
     public MachineConfigSummaryDto updateMachineConfig(Long id, MachineConfigUpsertRequest request) {
         MachineConfig entity = findByIdOrThrow(id);
-
-        String normalizedIp = trimToNull(request.getStationIp());
-        if (normalizedIp != null && machineConfigRepository.existsByStationIpAndIdNot(normalizedIp, id)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Station IP already exists: " + normalizedIp);
-        }
 
         Map<String, Object> before = auditLogHelper.snapshotMachine(entity);
         applyRequest(entity, request);

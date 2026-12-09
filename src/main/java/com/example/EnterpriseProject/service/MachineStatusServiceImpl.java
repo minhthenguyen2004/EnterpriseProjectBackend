@@ -1,11 +1,13 @@
 package com.example.EnterpriseProject.service;
 
+import com.example.EnterpriseProject.entity.MachineConfig;
 import com.example.EnterpriseProject.entity.MachineStatus;
 import com.example.EnterpriseProject.entity.MachineStatusHistory;
 import com.example.EnterpriseProject.payload.dto.MachineStatusDto;
 import com.example.EnterpriseProject.payload.dto.MachineStatusHistoryDto;
 import com.example.EnterpriseProject.payload.dto.MachineStatusListResponseDto;
 import com.example.EnterpriseProject.payload.dto.MachineStatusSummaryDto;
+import com.example.EnterpriseProject.repository.MachineConfigRepository;
 import com.example.EnterpriseProject.repository.MachineStatusHistoryRepository;
 import com.example.EnterpriseProject.repository.MachineStatusRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,20 +37,37 @@ public class MachineStatusServiceImpl implements MachineStatusService {
     @Autowired
     private MachineStatusHistoryRepository machineStatusHistoryRepository;
 
+    @Autowired
+    private MachineConfigRepository machineConfigRepository;
+
     @Override
     @Transactional(readOnly = true)
     public MachineStatusListResponseDto getMachineStatuses(String productType, String status, String sortBy) {
         String normalizedType = isAllOrBlank(productType) ? null : productType.trim();
         String normalizedStatus = isAllOrBlank(status) ? null : status.trim().toUpperCase();
 
-        List<MachineStatus> entities = machineStatusRepository.findByFilters(normalizedType, normalizedStatus);
+        List<MachineStatus> entities = machineStatusRepository.findByFilters(null, normalizedStatus);
+        List<MachineConfig> configs = machineConfigRepository.findAllByOrderByIdAsc();
+
+        Map<String, MachineConfig> configByIp = new java.util.HashMap<>();
+        java.util.Set<String> configProductTypes = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (MachineConfig mc : configs) {
+            if (mc.getStationIp() != null && !mc.getStationIp().trim().isEmpty()) {
+                configByIp.putIfAbsent(mc.getStationIp().trim(), mc);
+            }
+            if (mc.getProductType() != null && !mc.getProductType().trim().isEmpty()) {
+                configProductTypes.add(mc.getProductType().trim());
+            }
+        }
 
         List<MachineStatusDto> dtos = entities.stream()
-                .map(this::toDto)
+                .map(e -> toDto(e, configByIp.get(e.getIpAddress() != null ? e.getIpAddress().trim() : "")))
+                .filter(dto -> normalizedType == null
+                        || (dto.getProductType() != null && dto.getProductType().trim().equalsIgnoreCase(normalizedType)))
                 .sorted(resolveComparator(sortBy))
                 .toList();
 
-        List<String> productTypes = machineStatusRepository.findDistinctProductTypes();
+        List<String> productTypes = new java.util.ArrayList<>(configProductTypes);
         MachineStatusSummaryDto summary = computeSummary(dtos);
 
         return MachineStatusListResponseDto.builder()
@@ -100,16 +119,26 @@ public class MachineStatusServiceImpl implements MachineStatusService {
         machine.setStatus(normalizedNewStatus);
         machine.setUpdateDate(now);
         MachineStatus saved = machineStatusRepository.save(machine);
-        return toDto(saved);
+        MachineConfig mc = saved.getIpAddress() != null
+                ? machineConfigRepository.findFirstByStationIp(saved.getIpAddress().trim()).orElse(null)
+                : null;
+        return toDto(saved, mc);
     }
 
-    private MachineStatusDto toDto(MachineStatus entity) {
+    private MachineStatusDto toDto(MachineStatus entity, MachineConfig mc) {
+        String hostName = (mc != null && mc.getHostName() != null && !mc.getHostName().trim().isEmpty())
+                ? mc.getHostName().trim()
+                : null;
+        String resolvedProductType = (mc != null && mc.getProductType() != null && !mc.getProductType().trim().isEmpty())
+                ? mc.getProductType().trim()
+                : entity.getProductType();
         return MachineStatusDto.builder()
                 .id(entity.getId())
                 .ipAddress(entity.getIpAddress())
                 .machineName(entity.getMachineName())
+                .hostName(hostName)
                 .productName(entity.getProductName())
-                .productType(entity.getProductType())
+                .productType(resolvedProductType)
                 .lineName(entity.getLineName())
                 .groupName(entity.getGroupName())
                 .step(entity.getStep())

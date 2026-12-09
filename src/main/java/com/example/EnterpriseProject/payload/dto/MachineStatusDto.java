@@ -17,6 +17,7 @@ public class MachineStatusDto {
     private Long id;
     private String ipAddress;
     private String machineName;
+    private String hostName;
     private String productName;
     private String productType;
     private String lineName;

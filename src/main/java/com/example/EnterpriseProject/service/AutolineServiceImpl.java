@@ -45,7 +45,6 @@ public class AutolineServiceImpl implements AutolineService {
     @Transactional(readOnly = true)
     public AutolineFilterOptionsDto getFilters() {
         List<MachineConfig> configs = machineConfigRepository.findAllByOrderByIdAsc();
-        List<MachineStatus> statuses = machineStatusRepository.findAll();
 
         Map<String, AutolineFilterOptionsDto.LineOptionDto> lineMap = new LinkedHashMap<>();
         Set<String> productTypes = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -65,23 +64,6 @@ public class AutolineServiceImpl implements AutolineService {
             }
             if (!isBlank(cfg.getProductName())) {
                 productSuggestions.add(cfg.getProductName().trim());
-            }
-        }
-
-        for (MachineStatus st : statuses) {
-            if (!isBlank(st.getLineName())) {
-                String line = st.getLineName().trim();
-                lineMap.putIfAbsent(line, AutolineFilterOptionsDto.LineOptionDto.builder()
-                        .id(line)
-                        .name(line)
-                        .factory("")
-                        .build());
-            }
-            if (!isBlank(st.getProductType())) {
-                productTypes.add(st.getProductType().trim());
-            }
-            if (!isBlank(st.getProductName())) {
-                productSuggestions.add(st.getProductName().trim());
             }
         }
 
@@ -129,7 +111,7 @@ public class AutolineServiceImpl implements AutolineService {
                 : machineConfigRepository.findAllByOrderByIdAsc();
 
         List<MachineConfig> filteredConfigs = lineConfigs.stream()
-                .filter(c -> effectiveType == null || effectiveType.equalsIgnoreCase(safeStr(c.getProductType())))
+                .filter(c -> effectiveType == null || effectiveType.equalsIgnoreCase(safeStr(c.getProductType()).trim()))
                 .filter(c -> effectiveProduct == null || safeStr(c.getProductName()).toLowerCase().contains(effectiveProduct.toLowerCase()))
                 .toList();
 
@@ -182,7 +164,7 @@ public class AutolineServiceImpl implements AutolineService {
 
         for (int i = 0; i < filteredConfigs.size(); i++) {
             MachineConfig mc = filteredConfigs.get(i);
-            String ip = safeStr(mc.getStationIp());
+            String ip = safeStr(mc.getStationIp()).trim();
             MachineStatus ms = statusByIp.get(ip);
             String status = ms != null && !isBlank(ms.getStatus()) ? ms.getStatus().toUpperCase() : "IDLE";
 
@@ -192,21 +174,24 @@ public class AutolineServiceImpl implements AutolineService {
             int mCycleCount = 0;
 
             for (SnDetail sn : stationSns) {
-                int pass = sn.getPassQty() != null ? sn.getPassQty() : ("PASS".equalsIgnoreCase(sn.getStatus()) ? 1 : 0);
-                int fail = sn.getFailQty() != null ? sn.getFailQty() : ("FAIL".equalsIgnoreCase(sn.getStatus()) ? 1 : 0);
-                mPass += pass;
-                mFail += fail;
+                int p = sn.getPassQty() != null ? sn.getPassQty() : 0;
+                int f = sn.getFailQty() != null ? sn.getFailQty() : 0;
+                if (p == 0 && f == 0) {
+                    String res = resolveSnResult(sn);
+                    if ("FAIL".equals(res) || "NG".equals(res) || "ERROR".equals(res)) {
+                        f = 1;
+                    } else {
+                        p = 1;
+                    }
+                }
+                mPass += p;
+                mFail += f;
                 if (sn.getCycleTime() != null && sn.getCycleTime().doubleValue() > 0) {
                     mCycleSum += sn.getCycleTime().doubleValue();
                     mCycleCount++;
                 }
             }
             long mInput = mPass + mFail;
-            if (mInput == 0 && !stationSns.isEmpty()) {
-                mInput = stationSns.size();
-                mPass = stationSns.stream().filter(s -> !"FAIL".equalsIgnoreCase(s.getStatus())).count();
-                mFail = mInput - mPass;
-            }
 
             double mYield = mInput > 0 ? round2((mPass * 100.0) / mInput) : 0.0;
             double mTakt = mCycleCount > 0 ? round2(mCycleSum / mCycleCount) : 0.0;
@@ -264,14 +249,6 @@ public class AutolineServiceImpl implements AutolineService {
             }
         }
 
-        Integer lastStep = filteredConfigs.stream()
-                .map(MachineConfig::getStep)
-                .filter(Objects::nonNull)
-                .max(Integer::compareTo)
-                .orElse(null);
-        boolean anyReachedLastStep = lastStep != null
-                && snList.stream().anyMatch(s -> Objects.equals(s.getStep(), lastStep));
-
         long totalInput = snBySerial.size();
         long totalPass = 0;
         long totalFail = 0;
@@ -280,19 +257,9 @@ public class AutolineServiceImpl implements AutolineService {
         for (List<SnDetail> runs : snBySerial.values()) {
             SnDetail latest = runs.get(0); // snList đã sort mới nhất trước
             lineBoardOutcomes.add(latest);
-            if ("FAIL".equalsIgnoreCase(latest.getStatus())) {
+            String res = resolveSnResult(latest);
+            if ("FAIL".equals(res) || "NG".equals(res) || "ERROR".equals(res)) {
                 totalFail++;
-            } else if (anyReachedLastStep) {
-                Optional<SnDetail> lastStepRun = runs.stream()
-                        .filter(r -> Objects.equals(r.getStep(), lastStep))
-                        .findFirst();
-                if (lastStepRun.isPresent()) {
-                    if ("FAIL".equalsIgnoreCase(lastStepRun.get().getStatus())) {
-                        totalFail++;
-                    } else {
-                        totalPass++;
-                    }
-                }
             } else {
                 totalPass++;
             }
@@ -435,35 +402,16 @@ public class AutolineServiceImpl implements AutolineService {
                 .availability(round1(rt[0] * 100.0 / windowHours))
                 .build();
 
-        // Serial Numbers (mỗi serial number chỉ giữ bản ghi mới nhất, hiển thị đầy đủ theo bộ lọc)
-        Map<String, SnDetail> latestBySn = new LinkedHashMap<>();
-        for (SnDetail sn : snList) {
-            String key = safeStr(sn.getSerialNumber()).trim();
-            if (key.isEmpty()) {
-                key = "__EMPTY_" + sn.getId();
-            }
-            latestBySn.putIfAbsent(key, sn);
-        }
-
-        List<AutolineMachineDetailDto.SerialNumberItemDto> serialNumbers = latestBySn.values().stream()
-                .map(sn -> {
-                    String res;
-                    if (!isBlank(sn.getStatus())) {
-                        res = sn.getStatus().trim().toUpperCase();
-                    } else if ((sn.getFailQty() != null && sn.getFailQty() > 0) || !isBlank(sn.getErrorCode())) {
-                        res = "FAIL";
-                    } else {
-                        res = "PASS";
-                    }
-                    return AutolineMachineDetailDto.SerialNumberItemDto.builder()
-                            .id(sn.getId())
-                            .serialNumber(safeStr(sn.getSerialNumber()))
-                            .sequence(sn.getStationSequence() != null ? "SEQ-" + String.format("%03d", sn.getStationSequence()) : "-")
-                            .dateTime(sn.getInStationTime() != null ? DATETIME_FMT.format(sn.getInStationTime()) : "-")
-                            .result(res)
-                            .errorCode(!isBlank(sn.getErrorCode()) ? sn.getErrorCode() : "-")
-                            .build();
-                })
+        // Serial Numbers (hiển thị đầy đủ toàn bộ bản ghi SN theo kết quả truy vấn từ repository)
+        List<AutolineMachineDetailDto.SerialNumberItemDto> serialNumbers = snList.stream()
+                .map(sn -> AutolineMachineDetailDto.SerialNumberItemDto.builder()
+                        .id(sn.getId())
+                        .serialNumber(safeStr(sn.getSerialNumber()))
+                        .sequence(sn.getStationSequence() != null ? "SEQ-" + String.format("%03d", sn.getStationSequence()) : "-")
+                        .dateTime(sn.getInStationTime() != null ? DATETIME_FMT.format(sn.getInStationTime()) : "-")
+                        .result(resolveSnResult(sn))
+                        .errorCode(!isBlank(sn.getErrorCode()) ? sn.getErrorCode() : "-")
+                        .build())
                 .toList();
 
         // Hourly Yield & Hourly Error Codes
@@ -820,13 +768,18 @@ public class AutolineServiceImpl implements AutolineService {
 
     private Instant parseInstant(String isoLocalDateTime) {
         if (isBlank(isoLocalDateTime)) return null;
+        String trimmed = isoLocalDateTime.trim();
         try {
-            return LocalDateTime.parse(isoLocalDateTime.trim()).atZone(ZoneId.systemDefault()).toInstant();
+            return LocalDateTime.parse(trimmed).atZone(ZoneId.systemDefault()).toInstant();
         } catch (Exception ex) {
             try {
-                return Instant.parse(isoLocalDateTime.trim());
-            } catch (Exception ignored) {
-                return null;
+                return LocalDateTime.parse(trimmed, DATETIME_FMT).atZone(ZoneId.systemDefault()).toInstant();
+            } catch (Exception ex2) {
+                try {
+                    return Instant.parse(trimmed);
+                } catch (Exception ignored) {
+                    return null;
+                }
             }
         }
     }
@@ -858,6 +811,16 @@ public class AutolineServiceImpl implements AutolineService {
 
     private String trimToNull(String s) {
         return isBlank(s) ? null : s.trim();
+    }
+
+    private String resolveSnResult(SnDetail sn) {
+        if (!isBlank(sn.getStatus())) {
+            return sn.getStatus().trim().toUpperCase();
+        }
+        if ((sn.getFailQty() != null && sn.getFailQty() > 0) || !isBlank(sn.getErrorCode())) {
+            return "FAIL";
+        }
+        return "PASS";
     }
 
     private String safeStr(String s) {
