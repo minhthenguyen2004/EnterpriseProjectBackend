@@ -46,24 +46,59 @@ public class MachineStatusServiceImpl implements MachineStatusService {
         String normalizedType = isAllOrBlank(productType) ? null : productType.trim();
         String normalizedStatus = isAllOrBlank(status) ? null : status.trim().toUpperCase();
 
-        List<MachineStatus> entities = machineStatusRepository.findByFilters(null, normalizedStatus);
+        List<MachineStatus> entities = machineStatusRepository.findByFilters(null, null);
         List<MachineConfig> configs = machineConfigRepository.findAllByOrderByIdAsc();
 
-        Map<String, MachineConfig> configByIp = new java.util.HashMap<>();
-        java.util.Set<String> configProductTypes = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        for (MachineConfig mc : configs) {
-            if (mc.getStationIp() != null && !mc.getStationIp().trim().isEmpty()) {
-                configByIp.putIfAbsent(mc.getStationIp().trim(), mc);
-            }
-            if (mc.getProductType() != null && !mc.getProductType().trim().isEmpty()) {
-                configProductTypes.add(mc.getProductType().trim());
+        Map<String, MachineStatus> statusByIp = new java.util.LinkedHashMap<>();
+        for (MachineStatus ms : entities) {
+            if (ms.getIpAddress() != null && !ms.getIpAddress().trim().isEmpty()) {
+                statusByIp.putIfAbsent(ms.getIpAddress().trim(), ms);
             }
         }
 
-        List<MachineStatusDto> dtos = entities.stream()
-                .map(e -> toDto(e, configByIp.get(e.getIpAddress() != null ? e.getIpAddress().trim() : "")))
+        java.util.Set<String> seenIps = new java.util.HashSet<>();
+        java.util.Set<String> configProductTypes = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        List<MachineStatusDto> merged = new java.util.ArrayList<>();
+
+        for (MachineConfig mc : configs) {
+            if (mc.getProductType() != null && !mc.getProductType().trim().isEmpty()) {
+                configProductTypes.add(mc.getProductType().trim());
+            }
+            String ip = mc.getStationIp() != null ? mc.getStationIp().trim() : "";
+            if (!ip.isEmpty() && !seenIps.add(ip)) {
+                continue;
+            }
+            MachineStatus ms = !ip.isEmpty() ? statusByIp.get(ip) : null;
+            if (ms != null) {
+                merged.add(toDto(ms, mc));
+            } else {
+                merged.add(MachineStatusDto.builder()
+                        .id(mc.getId() != null ? -mc.getId() : null)
+                        .ipAddress(ip)
+                        .machineName(mc.getMachineName())
+                        .hostName(mc.getHostName() != null && !mc.getHostName().trim().isEmpty() ? mc.getHostName().trim() : null)
+                        .productName(mc.getProductName())
+                        .productType(mc.getProductType())
+                        .lineName(mc.getLineName())
+                        .groupName(mc.getGroupName())
+                        .step(mc.getStep())
+                        .status("IDLE")
+                        .build());
+            }
+        }
+
+        for (MachineStatus ms : entities) {
+            String ip = ms.getIpAddress() != null ? ms.getIpAddress().trim() : "";
+            if (ip.isEmpty() || !seenIps.contains(ip)) {
+                merged.add(toDto(ms, null));
+            }
+        }
+
+        List<MachineStatusDto> dtos = merged.stream()
                 .filter(dto -> normalizedType == null
                         || (dto.getProductType() != null && dto.getProductType().trim().equalsIgnoreCase(normalizedType)))
+                .filter(dto -> normalizedStatus == null
+                        || (dto.getStatus() != null && dto.getStatus().trim().equalsIgnoreCase(normalizedStatus)))
                 .sorted(resolveComparator(sortBy))
                 .toList();
 

@@ -21,11 +21,17 @@ public class AutolineOperationsServiceImpl implements AutolineOperationsService 
     private static final DateTimeFormatter DATETIME_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
+    private static final String TYPE_SN = "Serial Number (SN)";
+    private static final String TYPE_CARRIER = "Carrier Code";
+    private static final String TYPE_KEYPART = "Keypart";
+
     private final SnDetailRepository snDetailRepository;
     private final SnDetailDataRepository snDetailDataRepository;
     private final LinkCarrierRepository linkCarrierRepository;
     private final MachineConfigRepository machineConfigRepository;
     private final ErrorConfigRepository errorConfigRepository;
+
+    private record AnchorResult(SnDetail anchor, String codeType) {}
 
     @Override
     @Transactional(readOnly = true)
@@ -35,154 +41,45 @@ public class AutolineOperationsServiceImpl implements AutolineOperationsService 
         }
         String trimmed = query.trim();
 
-        String codeType = "Serial Number (SN)";
-        SnDetail anchor = snDetailRepository.findFirstBySerialNumberOrderByInStationTimeDesc(trimmed).orElse(null);
-
-        if (anchor == null) {
-            anchor = snDetailRepository.findFirstByCarrierCodeOrderByInStationTimeDesc(trimmed).orElse(null);
-            if (anchor != null) {
-                codeType = "Carrier Code";
-            }
-        }
-
-        if (anchor == null) {
-            Optional<LinkCarrier> lc = linkCarrierRepository.findByCarrierCode(trimmed);
-            if (lc.isPresent() && !isBlank(lc.get().getSerialNumber())) {
-                anchor = snDetailRepository.findFirstBySerialNumberOrderByInStationTimeDesc(lc.get().getSerialNumber().trim())
-                        .orElse(null);
-                if (anchor != null) {
-                    codeType = "Carrier Code";
-                }
-            }
-        }
-
-        if (anchor == null) {
-            List<SnDetailData> kpHits = snDetailDataRepository.findByKeypartValue(trimmed);
-            if (!kpHits.isEmpty() && kpHits.get(0).getSnDetail() != null) {
-                anchor = kpHits.get(0).getSnDetail();
-                codeType = "Keypart";
-            }
-        }
-
-        if (anchor == null || isBlank(anchor.getSerialNumber())) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy lịch sử tra cứu cho mã: " + trimmed);
-        }
-
+        // Tìm bản ghi gốc (anchor) theo thứ tự ưu tiên: SN -> Carrier (sn_details) -> LinkCarrier -> Keypart
+        AnchorResult resolved = resolveAnchor(trimmed);
+        SnDetail anchor = resolved.anchor();
+        String codeType = resolved.codeType();
         String serialNumber = anchor.getSerialNumber().trim();
-        String anchorLine = safeStr(anchor.getLineName());
-        String anchorProduct = safeStr(anchor.getProductName());
-        String anchorProductType = safeStr(anchor.getProductType());
-        boolean searchedByCarrier = "Carrier Code".equals(codeType);
 
-        List<SnDetail> allSnRuns = snDetailRepository.findBySerialNumber(serialNumber).stream()
-                .filter(r -> isBlank(anchorLine) || isBlank(r.getLineName()) || anchorLine.equalsIgnoreCase(r.getLineName().trim()))
-                .filter(r -> isBlank(anchorProduct) || isBlank(r.getProductName()) || anchorProduct.equalsIgnoreCase(r.getProductName().trim()))
-                .filter(r -> isBlank(anchorProductType) || isBlank(r.getProductType()) || anchorProductType.equalsIgnoreCase(r.getProductType().trim()))
-                .sorted(Comparator.comparing(SnDetail::getInStationTime, Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(SnDetail::getId))
-                .toList();
+        // Lấy toàn bộ lịch sử các bước đã chạy của SN (lọc đúng line, product, productType)
+        List<SnDetail> snRuns = loadSnRuns(serialNumber, anchor, codeType, trimmed);
 
-        List<SnDetail> snRuns = allSnRuns;
-        if (searchedByCarrier) {
-            List<SnDetail> carrierScoped = allSnRuns.stream()
-                    .filter(r -> !isBlank(r.getCarrierCode()) && trimmed.equalsIgnoreCase(r.getCarrierCode().trim()))
-                    .toList();
-            if (!carrierScoped.isEmpty()) {
-                snRuns = carrierScoped;
-            }
-        }
-
+        // Xác định thông tin chung của lô/sản phẩm từ bản ghi mới nhất
         SnDetail latestRun = snRuns.isEmpty() ? anchor : snRuns.get(snRuns.size() - 1);
-        String lineName = !isBlank(latestRun.getLineName()) ? latestRun.getLineName().trim() : anchorLine.trim();
-        String productName = !isBlank(latestRun.getProductName()) ? latestRun.getProductName().trim() : anchorProduct.trim();
-        String productType = !isBlank(latestRun.getProductType()) ? latestRun.getProductType().trim() : anchorProductType.trim();
-        String carrierCode = searchedByCarrier
-                ? trimmed
-                : snRuns.stream()
-                        .map(SnDetail::getCarrierCode)
-                        .filter(c -> !isBlank(c))
-                        .reduce((first, second) -> second)
-                        .orElse(safeStr(anchor.getCarrierCode()));
+        String lineName = firstNonBlank(latestRun.getLineName(), anchor.getLineName());
+        String productName = firstNonBlank(latestRun.getProductName(), anchor.getProductName());
+        String productType = firstNonBlank(latestRun.getProductType(), anchor.getProductType());
+        String carrierCode = resolveCarrierCode(codeType, trimmed, snRuns, anchor);
 
-        // Map latest SnDetail per step
-        Map<Integer, SnDetail> latestByStep = new LinkedHashMap<>();
-        for (SnDetail run : snRuns) {
-            if (run.getStep() != null) {
-                latestByStep.put(run.getStep(), run);
-            }
-        }
+        // Gom bản ghi mới nhất theo từng step & nạp cấu hình trạm chuẩn từ machine_configs
+        Map<Integer, SnDetail> latestByStep = mapLatestRunByStep(snRuns);
+        Map<Integer, MachineConfig> configByStep = loadConfigByStep(lineName, productName, productType);
+        Map<String, String> errorDescMap = loadErrorDescriptions();
 
-        // Load MachineConfig skeleton strictly for lineName + productName + productType
-        List<MachineConfig> candidateConfigs = !isBlank(lineName)
-                ? machineConfigRepository.findByLineNameOrderByStepAscIdAsc(lineName)
-                : (!isBlank(productType) ? machineConfigRepository.findAllByOrderByIdAsc() : List.of());
-        List<MachineConfig> productConfigs = candidateConfigs.stream()
-                .filter(mc -> isBlank(productName)
-                        || (!isBlank(mc.getProductName()) && productName.equalsIgnoreCase(mc.getProductName().trim())))
-                .filter(mc -> isBlank(productType)
-                        || (!isBlank(mc.getProductType()) && productType.equalsIgnoreCase(mc.getProductType().trim())))
-                .toList();
-
-        Map<Integer, MachineConfig> configByStep = new LinkedHashMap<>();
-        for (MachineConfig mc : productConfigs) {
-            if (mc.getStep() != null) {
-                configByStep.putIfAbsent(mc.getStep(), mc);
-            }
-        }
-
+        // Hợp nhất danh sách step và dựng dữ liệu từng bước
         Set<Integer> allSteps = new TreeSet<>();
         allSteps.addAll(configByStep.keySet());
         allSteps.addAll(latestByStep.keySet());
 
-        Map<String, String> errorDescMap = errorConfigRepository.findAll().stream()
-                .collect(Collectors.toMap(
-                        e -> String.valueOf(e.getCodeValue()),
-                        e -> safeStr(e.getDescription()),
-                        (a, b) -> a
-                ));
-
         List<AutolineOperationLookupDto.RoutingStepDto> routingSteps = new ArrayList<>();
         int completedCount = 0;
-
         for (Integer stepNum : allSteps) {
-            SnDetail run = latestByStep.get(stepNum);
-            MachineConfig mc = configByStep.get(stepNum);
-
-            String status;
-            if (run == null) {
-                status = "PENDING";
-            } else if ("FAIL".equalsIgnoreCase(run.getStatus())
-                    || (run.getFailQty() != null && run.getFailQty() > 0)
-                    || !isBlank(run.getErrorCode())) {
-                status = "FAIL";
-            } else {
-                status = "PASS";
+            AutolineOperationLookupDto.RoutingStepDto stepDto = buildRoutingStep(
+                    stepNum,
+                    latestByStep.get(stepNum),
+                    configByStep.get(stepNum),
+                    errorDescMap
+            );
+            if ("PASS".equals(stepDto.getStatus())) {
                 completedCount++;
             }
-
-            String stationName = run != null && !isBlank(run.getMachineName())
-                    ? run.getMachineName()
-                    : (mc != null ? safeStr(mc.getMachineName()) : "Step " + stepNum);
-            String groupName = run != null && !isBlank(run.getGroupName())
-                    ? run.getGroupName()
-                    : (mc != null ? safeStr(mc.getGroupName()) : "");
-            String errCode = run != null && !isBlank(run.getErrorCode()) ? run.getErrorCode().trim() : null;
-
-            routingSteps.add(AutolineOperationLookupDto.RoutingStepDto.builder()
-                    .stepNumber(stepNum)
-                    .stepCode("STEP-" + String.format("%02d", stepNum))
-                    .stationName(stationName)
-                    .groupName(groupName)
-                    .stationDescription(mc != null ? safeStr(mc.getDescription()) : "")
-                    .passTimestamp(run != null && run.getInStationTime() != null
-                            ? DATETIME_FMT.format(run.getInStationTime())
-                            : null)
-                    .status(status)
-                    .inspectorId(run != null ? safeStr(run.getEmployeeId()) : null)
-                    .cycleTimeSeconds(run != null && run.getCycleTime() != null ? run.getCycleTime().doubleValue() : null)
-                    .errorCode(errCode)
-                    .errorDescription(errCode != null ? errorDescMap.getOrDefault(errCode, "") : null)
-                    .build());
+            routingSteps.add(stepDto);
         }
 
         Integer selectedStepNumber = latestRun.getStep() != null
@@ -203,6 +100,190 @@ public class AutolineOperationsServiceImpl implements AutolineOperationsService 
                 .build();
     }
 
+    /**
+     * Tìm bản ghi gốc (anchor) theo thứ tự ưu tiên:
+     * 1) Serial Number trong sn_details
+     * 2) Carrier Code trong sn_details
+     * 3) Carrier Code trong link_carriers -> tra ngược sang sn_details
+     * 4) Keypart value trong sn_detail_datas
+     */
+    private AnchorResult resolveAnchor(String trimmed) {
+        SnDetail bySn = snDetailRepository.findFirstBySerialNumberOrderByInStationTimeDesc(trimmed).orElse(null);
+        if (bySn != null && !isBlank(bySn.getSerialNumber())) {
+            return new AnchorResult(bySn, TYPE_SN);
+        }
+
+        SnDetail byCarrier = snDetailRepository.findFirstByCarrierCodeOrderByInStationTimeDesc(trimmed).orElse(null);
+        if (byCarrier != null && !isBlank(byCarrier.getSerialNumber())) {
+            return new AnchorResult(byCarrier, TYPE_CARRIER);
+        }
+
+        Optional<LinkCarrier> lc = linkCarrierRepository.findByCarrierCode(trimmed);
+        if (lc.isPresent() && !isBlank(lc.get().getSerialNumber())) {
+            SnDetail fromLink = snDetailRepository
+                    .findFirstBySerialNumberOrderByInStationTimeDesc(lc.get().getSerialNumber().trim())
+                    .orElse(null);
+            if (fromLink != null && !isBlank(fromLink.getSerialNumber())) {
+                return new AnchorResult(fromLink, TYPE_CARRIER);
+            }
+        }
+
+        List<SnDetailData> kpHits = snDetailDataRepository.findByKeypartValue(trimmed);
+        if (!kpHits.isEmpty() && kpHits.get(0).getSnDetail() != null
+                && !isBlank(kpHits.get(0).getSnDetail().getSerialNumber())) {
+            return new AnchorResult(kpHits.get(0).getSnDetail(), TYPE_KEYPART);
+        }
+
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy lịch sử tra cứu cho mã: " + trimmed);
+    }
+
+    /**
+     * Lấy danh sách các lần chạy của SN, lọc khớp lineName / productName / productType với anchor.
+     * Nếu tra cứu bằng Carrier Code thì ưu tiên lọc theo đúng carrierCode đó.
+     */
+    private List<SnDetail> loadSnRuns(String serialNumber, SnDetail anchor, String codeType, String trimmed) {
+        String anchorLine = safeStr(anchor.getLineName());
+        String anchorProduct = safeStr(anchor.getProductName());
+        String anchorProductType = safeStr(anchor.getProductType());
+
+        List<SnDetail> allSnRuns = snDetailRepository.findBySerialNumber(serialNumber).stream()
+                .filter(r -> isBlank(anchorLine) || isBlank(r.getLineName()) || anchorLine.equalsIgnoreCase(r.getLineName().trim()))
+                .filter(r -> isBlank(anchorProduct) || isBlank(r.getProductName()) || anchorProduct.equalsIgnoreCase(r.getProductName().trim()))
+                .filter(r -> isBlank(anchorProductType) || isBlank(r.getProductType()) || anchorProductType.equalsIgnoreCase(r.getProductType().trim()))
+                .sorted(Comparator.comparing(SnDetail::getInStationTime, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(SnDetail::getId))
+                .toList();
+
+        if (TYPE_CARRIER.equals(codeType)) {
+            List<SnDetail> carrierScoped = allSnRuns.stream()
+                    .filter(r -> !isBlank(r.getCarrierCode()) && trimmed.equalsIgnoreCase(r.getCarrierCode().trim()))
+                    .toList();
+            if (!carrierScoped.isEmpty()) {
+                return carrierScoped;
+            }
+        }
+        return allSnRuns;
+    }
+
+    /**
+     * Xác định Carrier Code hiển thị: ưu tiên mã người dùng nhập nếu tìm theo Carrier,
+     * ngược lại lấy Carrier Code mới nhất từ lịch sử chạy của SN.
+     */
+    private String resolveCarrierCode(String codeType, String trimmed, List<SnDetail> snRuns, SnDetail anchor) {
+        if (TYPE_CARRIER.equals(codeType)) {
+            return trimmed;
+        }
+        return snRuns.stream()
+                .map(SnDetail::getCarrierCode)
+                .filter(c -> !isBlank(c))
+                .reduce((first, second) -> second)
+                .orElse(safeStr(anchor.getCarrierCode()));
+    }
+
+    /**
+     * Gom bản ghi SnDetail mới nhất cho từng step (theo thứ tự thời gian tăng dần của snRuns).
+     */
+    private Map<Integer, SnDetail> mapLatestRunByStep(List<SnDetail> snRuns) {
+        Map<Integer, SnDetail> latestByStep = new LinkedHashMap<>();
+        for (SnDetail run : snRuns) {
+            if (run.getStep() != null) {
+                latestByStep.put(run.getStep(), run);
+            }
+        }
+        return latestByStep;
+    }
+
+    /**
+     * Nạp danh sách cấu hình trạm chuẩn từ machine_configs theo lineName, productName, productType.
+     */
+    private Map<Integer, MachineConfig> loadConfigByStep(String lineName, String productName, String productType) {
+        List<MachineConfig> candidateConfigs = !isBlank(lineName)
+                ? machineConfigRepository.findByLineNameOrderByStepAscIdAsc(lineName)
+                : (!isBlank(productType) ? machineConfigRepository.findAllByOrderByIdAsc() : List.of());
+
+        Map<Integer, MachineConfig> configByStep = new LinkedHashMap<>();
+        for (MachineConfig mc : candidateConfigs) {
+            boolean matchProduct = isBlank(productName)
+                    || (!isBlank(mc.getProductName()) && productName.equalsIgnoreCase(mc.getProductName().trim()));
+            boolean matchType = isBlank(productType)
+                    || (!isBlank(mc.getProductType()) && productType.equalsIgnoreCase(mc.getProductType().trim()));
+
+            if (matchProduct && matchType && mc.getStep() != null) {
+                configByStep.putIfAbsent(mc.getStep(), mc);
+            }
+        }
+        return configByStep;
+    }
+
+    /**
+     * Nạp toàn bộ bảng tra cứu mô tả mã lỗi (error_code -> description).
+     */
+    private Map<String, String> loadErrorDescriptions() {
+        return errorConfigRepository.findAll().stream()
+                .collect(Collectors.toMap(
+                        e -> String.valueOf(e.getCodeValue()),
+                        e -> safeStr(e.getDescription()),
+                        (a, b) -> a
+                ));
+    }
+
+    /**
+     * Dựng DTO cho một bước (step) từ dữ liệu chạy thực tế (run) và cấu hình trạm (mc).
+     */
+    private AutolineOperationLookupDto.RoutingStepDto buildRoutingStep(
+            Integer stepNum,
+            SnDetail run,
+            MachineConfig mc,
+            Map<String, String> errorDescMap
+    ) {
+        String status = resolveStepStatus(run);
+        String stationName = run != null && !isBlank(run.getMachineName())
+                ? run.getMachineName()
+                : (mc != null ? safeStr(mc.getMachineName()) : "Step " + stepNum);
+        String groupName = run != null && !isBlank(run.getGroupName())
+                ? run.getGroupName()
+                : (mc != null ? safeStr(mc.getGroupName()) : "");
+        String errCode = run != null && !isBlank(run.getErrorCode()) ? run.getErrorCode().trim() : null;
+
+        return AutolineOperationLookupDto.RoutingStepDto.builder()
+                .stepNumber(stepNum)
+                .stepCode("STEP-" + String.format("%02d", stepNum))
+                .stationName(stationName)
+                .groupName(groupName)
+                .stationDescription(mc != null ? safeStr(mc.getDescription()) : "")
+                .passTimestamp(run != null && run.getInStationTime() != null
+                        ? DATETIME_FMT.format(run.getInStationTime())
+                        : null)
+                .status(status)
+                .inspectorId(run != null ? safeStr(run.getEmployeeId()) : null)
+                .cycleTimeSeconds(run != null && run.getCycleTime() != null ? run.getCycleTime().doubleValue() : null)
+                .errorCode(errCode)
+                .errorDescription(errCode != null ? errorDescMap.getOrDefault(errCode, "") : null)
+                .build();
+    }
+
+    /**
+     * Xác định trạng thái của một bước: PENDING (chưa chạy), FAIL (lỗi) hoặc PASS (đạt).
+     */
+    private String resolveStepStatus(SnDetail run) {
+        if (run == null) {
+            return "PENDING";
+        }
+        if ("FAIL".equalsIgnoreCase(run.getStatus())
+                || (run.getFailQty() != null && run.getFailQty() > 0)
+                || !isBlank(run.getErrorCode())) {
+            return "FAIL";
+        }
+        return "PASS";
+    }
+
+    /**
+     * Trả về chuỗi primary nếu không rỗng, ngược lại trả về fallback đã trim.
+     */
+    private static String firstNonBlank(String primary, String fallback) {
+        return !isBlank(primary) ? primary.trim() : safeStr(fallback).trim();
+    }
+
     private static String safeStr(String s) {
         return s != null ? s : "";
     }
@@ -211,4 +292,3 @@ public class AutolineOperationsServiceImpl implements AutolineOperationsService 
         return s == null || s.trim().isEmpty();
     }
 }
-

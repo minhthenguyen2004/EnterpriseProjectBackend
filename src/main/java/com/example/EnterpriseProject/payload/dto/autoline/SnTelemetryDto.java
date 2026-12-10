@@ -15,6 +15,8 @@ public class SnTelemetryDto {
     private List<KeyPartItemDto> keyParts;
     private List<AoiDataItemDto> aoiData;
     private List<ScrewDataItemDto> screwData;
+    private List<PressFitDataItemDto> pressFitData;
+    private List<VibrationDataItemDto> vibrationData;
 
     @Data
     @Builder
@@ -37,6 +39,8 @@ public class SnTelemetryDto {
         private String step;
         private String camera;
         private String pov;
+        private String location;
+        private String component;
         private String result;
         private String defectDetail;
         private String confidence;
@@ -59,6 +63,42 @@ public class SnTelemetryDto {
         private String result;
         private String errorCode;
         private String time;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class PressFitDataItemDto {
+        private Long id;
+        private String step;
+        private String position;
+        private String action;
+        private String force;
+        private String distance;
+        private String duration;
+        private String result;
+        private String errorCode;
+        private String time;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class VibrationDataItemDto {
+        private Long id;
+        private String step;
+        private String machineType;
+        private String controller;
+        private String position;
+        private String action;
+        private String voltage;
+        private String pressure;
+        private String time;
+        private String unit;
+        private String result;
+        private String errorCode;
     }
 }
 

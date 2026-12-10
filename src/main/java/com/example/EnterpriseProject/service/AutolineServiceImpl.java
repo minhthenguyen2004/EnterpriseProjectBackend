@@ -40,6 +40,9 @@ public class AutolineServiceImpl implements AutolineService {
     private final ErrorConfigRepository errorConfigRepository;
     private final AoiDataRepository aoiDataRepository;
     private final ScrewDataRepository screwDataRepository;
+    private final PressFitDataRepository pressFitDataRepository;
+    private final VibrationDataRepository vibrationDataRepository;
+    private final AutolineTelemetryMapper autolineTelemetryMapper;
 
     @Override
     @Transactional(readOnly = true)
@@ -169,29 +172,29 @@ public class AutolineServiceImpl implements AutolineService {
             String status = ms != null && !isBlank(ms.getStatus()) ? ms.getStatus().toUpperCase() : "IDLE";
 
             List<SnDetail> stationSns = snByIp.getOrDefault(ip, List.of());
-            long mPass = 0, mFail = 0;
+            Map<String, SnDetail> uniqueStationSns = new LinkedHashMap<>();
             double mCycleSum = 0;
             int mCycleCount = 0;
 
             for (SnDetail sn : stationSns) {
-                int p = sn.getPassQty() != null ? sn.getPassQty() : 0;
-                int f = sn.getFailQty() != null ? sn.getFailQty() : 0;
-                if (p == 0 && f == 0) {
-                    String res = resolveSnResult(sn);
-                    if ("FAIL".equals(res) || "NG".equals(res) || "ERROR".equals(res)) {
-                        f = 1;
-                    } else {
-                        p = 1;
-                    }
-                }
-                mPass += p;
-                mFail += f;
+                String snKey = !isBlank(sn.getSerialNumber()) ? sn.getSerialNumber().trim() : ("__ROW_" + sn.getId());
+                uniqueStationSns.putIfAbsent(snKey, sn);
                 if (sn.getCycleTime() != null && sn.getCycleTime().doubleValue() > 0) {
                     mCycleSum += sn.getCycleTime().doubleValue();
                     mCycleCount++;
                 }
             }
-            long mInput = mPass + mFail;
+
+            long mInput = uniqueStationSns.size();
+            long mPass = 0, mFail = 0;
+            for (SnDetail sn : uniqueStationSns.values()) {
+                String res = resolveSnResult(sn);
+                if ("FAIL".equals(res) || "NG".equals(res) || "ERROR".equals(res)) {
+                    mFail++;
+                } else {
+                    mPass++;
+                }
+            }
 
             double mYield = mInput > 0 ? round2((mPass * 100.0) / mInput) : 0.0;
             double mTakt = mCycleCount > 0 ? round2(mCycleSum / mCycleCount) : 0.0;
@@ -402,16 +405,47 @@ public class AutolineServiceImpl implements AutolineService {
                 .availability(round1(rt[0] * 100.0 / windowHours))
                 .build();
 
-        // Serial Numbers (hiển thị đầy đủ toàn bộ bản ghi SN theo kết quả truy vấn từ repository)
-        List<AutolineMachineDetailDto.SerialNumberItemDto> serialNumbers = snList.stream()
-                .map(sn -> AutolineMachineDetailDto.SerialNumberItemDto.builder()
-                        .id(sn.getId())
-                        .serialNumber(safeStr(sn.getSerialNumber()))
-                        .sequence(sn.getStationSequence() != null ? "SEQ-" + String.format("%03d", sn.getStationSequence()) : "-")
-                        .dateTime(sn.getInStationTime() != null ? DATETIME_FMT.format(sn.getInStationTime()) : "-")
-                        .result(resolveSnResult(sn))
-                        .errorCode(!isBlank(sn.getErrorCode()) ? sn.getErrorCode() : "-")
-                        .build())
+        // Serial Numbers: gộp theo SN duy nhất, mỗi SN có thể chứa nhiều sequence (1, 2, ...)
+        Map<String, List<SnDetail>> runsBySn = new LinkedHashMap<>();
+        for (SnDetail sn : snList) {
+            String key = safeStr(sn.getSerialNumber()).trim();
+            if (key.isEmpty()) {
+                key = "__EMPTY_" + sn.getId();
+            }
+            runsBySn.computeIfAbsent(key, k -> new ArrayList<>()).add(sn);
+        }
+
+        List<AutolineMachineDetailDto.SerialNumberItemDto> serialNumbers = runsBySn.values().stream()
+                .map(runs -> {
+                    Map<String, SnDetail> bySeq = new LinkedHashMap<>();
+                    for (SnDetail r : runs) {
+                        String seqKey = r.getStationSequence() != null
+                                ? "SEQ-" + String.format("%03d", r.getStationSequence())
+                                : ("__NOSEQ_" + r.getId());
+                        bySeq.putIfAbsent(seqKey, r);
+                    }
+
+                    List<AutolineMachineDetailDto.SequenceEntryDto> seqEntries = bySeq.values().stream()
+                            .map(r -> AutolineMachineDetailDto.SequenceEntryDto.builder()
+                                    .id(r.getId())
+                                    .sequence(r.getStationSequence() != null ? "SEQ-" + String.format("%03d", r.getStationSequence()) : "-")
+                                    .dateTime(r.getInStationTime() != null ? DATETIME_FMT.format(r.getInStationTime()) : "-")
+                                    .result(resolveSnResult(r))
+                                    .errorCode(!isBlank(r.getErrorCode()) ? r.getErrorCode() : "-")
+                                    .build())
+                            .toList();
+
+                    AutolineMachineDetailDto.SequenceEntryDto latest = seqEntries.get(0);
+                    return AutolineMachineDetailDto.SerialNumberItemDto.builder()
+                            .id(latest.getId())
+                            .serialNumber(safeStr(runs.get(0).getSerialNumber()))
+                            .sequence(latest.getSequence())
+                            .dateTime(latest.getDateTime())
+                            .result(latest.getResult())
+                            .errorCode(latest.getErrorCode())
+                            .sequences(seqEntries)
+                            .build();
+                })
                 .toList();
 
         // Hourly Yield & Hourly Error Codes
@@ -431,6 +465,8 @@ public class AutolineServiceImpl implements AutolineService {
                 .keyParts(initialTelemetry.getKeyParts())
                 .aoiData(initialTelemetry.getAoiData())
                 .screwData(initialTelemetry.getScrewData())
+                .pressFitData(initialTelemetry.getPressFitData())
+                .vibrationData(initialTelemetry.getVibrationData())
                 .build();
     }
 
@@ -446,13 +482,17 @@ public class AutolineServiceImpl implements AutolineService {
                 .stream().limit(200).toList();
         List<ScrewData> screwRows = screwDataRepository.findByMachineIpInWindow(ipAddress, startInstant, endInstant)
                 .stream().limit(200).toList();
+        List<PressFitData> pressFitRows = pressFitDataRepository.findByMachineIpInWindow(ipAddress, startInstant, endInstant)
+                .stream().limit(200).toList();
+        List<VibrationData> vibrationRows = vibrationDataRepository.findByMachineIpInWindow(ipAddress, startInstant, endInstant)
+                .stream().limit(200).toList();
 
         String defaultStepLabel = machineConfigRepository.findFirstByStationIp(ipAddress)
                 .map(MachineConfig::getStep)
                 .map(step -> "Step " + String.format("%02d", step))
                 .orElse("-");
 
-        return mapTelemetryRows(detailDatas, aoiRows, screwRows, defaultStepLabel);
+        return autolineTelemetryMapper.mapTelemetryRows(detailDatas, aoiRows, screwRows, pressFitRows, vibrationRows, defaultStepLabel);
     }
 
     @Override
@@ -473,86 +513,12 @@ public class AutolineServiceImpl implements AutolineService {
                 snDetailId, effectiveIp, carrierCode, serialNumber, step);
         List<ScrewData> screwRows = screwDataRepository.findBySnDetailCriteria(
                 snDetailId, effectiveIp, carrierCode, serialNumber, step);
+        List<PressFitData> pressFitRows = pressFitDataRepository.findBySnDetailCriteria(
+                snDetailId, effectiveIp, carrierCode, serialNumber, step);
+        List<VibrationData> vibrationRows = vibrationDataRepository.findBySnDetailCriteria(
+                snDetailId, effectiveIp, carrierCode, serialNumber, step);
 
-        return mapTelemetryRows(detailDatas, aoiRows, screwRows, stepLabel);
-    }
-
-    private SnTelemetryDto mapTelemetryRows(
-            List<SnDetailData> detailDatas,
-            List<AoiData> aoiRows,
-            List<ScrewData> screwRows,
-            String defaultStepLabel
-    ) {
-        List<Long> keyIds = detailDatas.stream().map(SnDetailData::getIdKey).filter(Objects::nonNull).distinct().toList();
-        Map<Long, ProductConfig> keyMap = productConfigRepository.findAllById(keyIds).stream()
-                .collect(Collectors.toMap(ProductConfig::getId, p -> p));
-
-        Map<String, SnTelemetryDto.KeyPartItemDto> latestKeyParts = new LinkedHashMap<>();
-        for (SnDetailData d : detailDatas) {
-            ProductConfig pc = keyMap.get(d.getIdKey());
-            String kName = pc != null
-                    ? (!isBlank(pc.getDisplayName()) ? pc.getDisplayName() : pc.getKeyName())
-                    : ("KEY #" + d.getIdKey());
-            String rowStep = d.getSnDetail() != null && d.getSnDetail().getStep() != null
-                    ? "Step " + String.format("%02d", d.getSnDetail().getStep())
-                    : defaultStepLabel;
-            String dedupKey = rowStep + "|" + (d.getIdKey() != null ? d.getIdKey() : kName);
-            latestKeyParts.putIfAbsent(dedupKey, SnTelemetryDto.KeyPartItemDto.builder()
-                    .id(d.getId())
-                    .step(rowStep)
-                    .keyName(kName)
-                    .value(!isBlank(d.getValue()) ? d.getValue() : safeStr(d.getValueMax()))
-                    .build());
-        }
-        List<SnTelemetryDto.KeyPartItemDto> keyParts = new ArrayList<>(latestKeyParts.values());
-
-        Map<String, SnTelemetryDto.AoiDataItemDto> latestAoi = new LinkedHashMap<>();
-        for (AoiData a : aoiRows) {
-            String dedupKey = defaultStepLabel + "|" + safeStr(a.getType()) + "|"
-                    + safeStr(a.getCamera()) + "|" + safeStr(a.getFov()) + "|"
-                    + safeStr(a.getComponentName()) + "|" + safeStr(a.getLocation());
-            latestAoi.putIfAbsent(dedupKey, SnTelemetryDto.AoiDataItemDto.builder()
-                    .id(a.getId())
-                    .type(safeStr(a.getType()))
-                    .step(defaultStepLabel)
-                    .camera(safeStr(a.getCamera()))
-                    .pov(safeStr(a.getFov()))
-                    .result(!isBlank(a.getResult())
-                            ? a.getResult().trim().toUpperCase()
-                            : (!isBlank(a.getErrorCode()) ? "FAIL" : "PASS"))
-                    .defectDetail(!isBlank(a.getDescription()) ? a.getDescription() : safeStr(a.getErrorCode()))
-                    .confidence(a.getScore() != null ? a.getScore().stripTrailingZeros().toPlainString() + "%" : "-")
-                    .imagePath(a.getImagePath())
-                    .cropImagePath(a.getCropImagePath())
-                    .build());
-        }
-        List<SnTelemetryDto.AoiDataItemDto> aoiData = new ArrayList<>(latestAoi.values());
-
-        Map<String, SnTelemetryDto.ScrewDataItemDto> latestScrew = new LinkedHashMap<>();
-        for (ScrewData s : screwRows) {
-            String dedupKey = defaultStepLabel + "|" + safeStr(s.getPosition()) + "|" + safeStr(s.getAction());
-            latestScrew.putIfAbsent(dedupKey, SnTelemetryDto.ScrewDataItemDto.builder()
-                    .id(s.getId())
-                    .step(defaultStepLabel)
-                    .position(safeStr(s.getPosition()))
-                    .action(safeStr(s.getAction()))
-                    .torque(formatNumberUnit(s.getTorque(), !isBlank(s.getUnitTorque()) ? s.getUnitTorque() : safeStr(s.getUnit())))
-                    .angle(formatNumberUnit(s.getAngle(), !isBlank(s.getUnitAngle()) ? s.getUnitAngle() : "°"))
-                    .timeS(s.getTime() != null ? s.getTime().doubleValue() : 0.0)
-                    .result(!isBlank(s.getResult())
-                            ? s.getResult().trim().toUpperCase()
-                            : (!isBlank(s.getErrorCode()) ? "FAIL" : "PASS"))
-                    .errorCode(!isBlank(s.getErrorCode()) ? s.getErrorCode() : "-")
-                    .time(s.getCreatedTime() != null ? TIME_MS_FMT.format(s.getCreatedTime()) : "-")
-                    .build());
-        }
-        List<SnTelemetryDto.ScrewDataItemDto> screwData = new ArrayList<>(latestScrew.values());
-
-        return SnTelemetryDto.builder()
-                .keyParts(keyParts)
-                .aoiData(aoiData)
-                .screwData(screwData)
-                .build();
+        return autolineTelemetryMapper.mapTelemetryRows(detailDatas, aoiRows, screwRows, pressFitRows, vibrationRows, stepLabel);
     }
 
     // -------------------------------------------------------------------------

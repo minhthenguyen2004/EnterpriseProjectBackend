@@ -20,6 +20,8 @@ public class AutolineMachineDetailDto {
     private List<SnTelemetryDto.KeyPartItemDto> keyParts;
     private List<SnTelemetryDto.AoiDataItemDto> aoiData;
     private List<SnTelemetryDto.ScrewDataItemDto> screwData;
+    private List<SnTelemetryDto.PressFitDataItemDto> pressFitData;
+    private List<SnTelemetryDto.VibrationDataItemDto> vibrationData;
 
     @Data
     @Builder
@@ -59,6 +61,19 @@ public class AutolineMachineDetailDto {
     public static class SerialNumberItemDto {
         private Long id;
         private String serialNumber;
+        private String sequence;
+        private String dateTime;
+        private String result;
+        private String errorCode;
+        private List<SequenceEntryDto> sequences;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class SequenceEntryDto {
+        private Long id;
         private String sequence;
         private String dateTime;
         private String result;
