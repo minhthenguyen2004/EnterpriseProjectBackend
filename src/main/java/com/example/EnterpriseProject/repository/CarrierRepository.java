@@ -17,4 +17,6 @@ public interface CarrierRepository extends JpaRepository<Carrier, String> {
     List<Carrier> findByStatus(String status);
 
     List<Carrier> findByLineName(String lineName);
+
+    List<Carrier> findByLineNameIgnoreCaseAndStatusIgnoreCase(String lineName, String status);
 }

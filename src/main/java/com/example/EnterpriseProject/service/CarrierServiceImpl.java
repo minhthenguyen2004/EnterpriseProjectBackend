@@ -18,9 +18,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -211,6 +213,107 @@ public class CarrierServiceImpl implements CarrierService {
                 .build());
 
         return mapCarrierItem(saved, allConfigs);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CarrierInspectionLog> getRecentUnlockHistory() {
+        return carrierInspectionLogRepository.findTop50ByOrderByInspectionTimeDescIdDesc();
+    }
+
+    @Override
+    @Transactional
+    public CarrierUnlockResultDto unlockCarriersByLine(CarrierUnlockRequest request) {
+        String lineName = request != null ? trimToNull(request.getLineName()) : null;
+        if (isBlank(lineName)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng chọn chuyền (lineName) cần mở khóa.");
+        }
+        String productName = request != null ? trimToNull(request.getProductName()) : null;
+        List<Carrier> locked = carrierRepository.findByLineNameIgnoreCaseAndStatusIgnoreCase(lineName, "LOCKED").stream()
+                .filter(c -> isBlank(productName)
+                        || (!isBlank(c.getProductName()) && productName.equalsIgnoreCase(c.getProductName().trim())))
+                .toList();
+
+        List<String> codes = locked.stream().map(Carrier::getCarrierCode).toList();
+        return performBatchUnlock(codes, request);
+    }
+
+    @Override
+    @Transactional
+    public CarrierUnlockResultDto unlockCarriersBatch(CarrierUnlockRequest request) {
+        List<String> codes = (request != null && request.getCarrierCodes() != null)
+                ? request.getCarrierCodes()
+                : List.of();
+        return performBatchUnlock(codes, request);
+    }
+
+    private CarrierUnlockResultDto performBatchUnlock(List<String> carrierCodes, CarrierUnlockRequest request) {
+        List<CarrierConfig> allConfigs = carrierConfigRepository.findAll();
+        boolean resetCycles = request != null && Boolean.TRUE.equals(request.getResetCycleCount());
+        String operator = (request != null && !isBlank(request.getEmployeeId()))
+                ? request.getEmployeeId().trim()
+                : "Engineer";
+        String inspType = (request != null && !isBlank(request.getInspectionType()))
+                ? request.getInspectionType().trim().toUpperCase()
+                : "MANUAL_UNLOCK";
+        String result = (request != null && !isBlank(request.getResult()))
+                ? request.getResult().trim().toUpperCase()
+                : "PASS";
+        String note = (request != null && !isBlank(request.getNote()))
+                ? request.getNote().trim()
+                : "Mở khóa khay gá.";
+        Instant now = Instant.now();
+
+        List<String> failedCodes = new ArrayList<>();
+        List<CarrierRealtimeResponseDto.CarrierItemDto> unlockedCarriers = new ArrayList<>();
+        List<CarrierInspectionLog> savedLogs = new ArrayList<>();
+
+        for (String rawCode : carrierCodes) {
+            if (isBlank(rawCode)) continue;
+            String code = rawCode.trim();
+            Optional<Carrier> opt = carrierRepository.findByCarrierCode(code);
+            if (opt.isEmpty()) {
+                failedCodes.add(code);
+                continue;
+            }
+            Carrier carrier = opt.get();
+            CarrierConfig matched = matchConfig(carrier, allConfigs);
+            int maxCycles = resolveMaxCycles(matched);
+            int warningCycles = resolveWarningCycles(matched, maxCycles);
+            int previousCycles = carrier.getCurrentCycleCount() != null ? carrier.getCurrentCycleCount() : 0;
+            int nextCycles = resetCycles ? 0 : previousCycles;
+
+            carrier.setCurrentCycleCount(nextCycles);
+            carrier.setLastInspectionTime(now);
+            carrier.setLastInspectionBy(operator);
+            carrier.setLastInspectionResult(result);
+            carrier.setStatus("FAIL".equalsIgnoreCase(result)
+                    ? "INSPECTION_REQUIRED"
+                    : computeStatusFromCycles(nextCycles, warningCycles, maxCycles));
+            carrier.setUpdatedTime(now);
+            Carrier saved = carrierRepository.save(carrier);
+
+            CarrierInspectionLog log = carrierInspectionLogRepository.save(CarrierInspectionLog.builder()
+                    .carrierCode(saved.getCarrierCode())
+                    .inspectionType(inspType)
+                    .inspector(operator)
+                    .result(result)
+                    .actionTaken(resetCycles ? "UNLOCK_RESET_CYCLE" : "UNLOCK")
+                    .cycleCountAtInspection(previousCycles)
+                    .note(note)
+                    .inspectionTime(now)
+                    .build());
+
+            unlockedCarriers.add(mapCarrierItem(saved, allConfigs));
+            savedLogs.add(log);
+        }
+
+        return CarrierUnlockResultDto.builder()
+                .unlockedCount(unlockedCarriers.size())
+                .failedCodes(failedCodes)
+                .unlockedCarriers(unlockedCarriers)
+                .logs(savedLogs)
+                .build();
     }
 
     @Override

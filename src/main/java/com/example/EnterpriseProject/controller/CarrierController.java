@@ -69,6 +69,28 @@ public class CarrierController {
         return ResponseEntity.ok(DataResponse.ok(carrierService.unlockCarrier(carrierCode, request)));
     }
 
+    @Operation(summary = "Get recent unlock and inspection history")
+    @GetMapping("/unlock/history")
+    public ResponseEntity<DataResponse<List<CarrierInspectionLog>>> getRecentUnlockHistory() {
+        return ResponseEntity.ok(DataResponse.ok(carrierService.getRecentUnlockHistory()));
+    }
+
+    @Operation(summary = "Unlock all locked carriers by line")
+    @PostMapping("/unlock/line")
+    public ResponseEntity<DataResponse<CarrierUnlockResultDto>> unlockCarriersByLine(
+            @RequestBody CarrierUnlockRequest request
+    ) {
+        return ResponseEntity.ok(DataResponse.ok(carrierService.unlockCarriersByLine(request)));
+    }
+
+    @Operation(summary = "Unlock multiple carriers in batch")
+    @PostMapping("/unlock/batch")
+    public ResponseEntity<DataResponse<CarrierUnlockResultDto>> unlockCarriersBatch(
+            @RequestBody CarrierUnlockRequest request
+    ) {
+        return ResponseEntity.ok(DataResponse.ok(carrierService.unlockCarriersBatch(request)));
+    }
+
     @Operation(summary = "List carrier lifecycle configs")
     @GetMapping("/configs")
     public ResponseEntity<DataResponse<List<CarrierLifecycleConfigDto>>> getLifecycleConfigs(

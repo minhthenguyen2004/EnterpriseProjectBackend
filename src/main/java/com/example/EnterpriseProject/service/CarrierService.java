@@ -22,6 +22,12 @@ public interface CarrierService {
 
     CarrierRealtimeResponseDto.CarrierItemDto unlockCarrier(String carrierCode, CarrierLockRequest request);
 
+    List<CarrierInspectionLog> getRecentUnlockHistory();
+
+    CarrierUnlockResultDto unlockCarriersByLine(CarrierUnlockRequest request);
+
+    CarrierUnlockResultDto unlockCarriersBatch(CarrierUnlockRequest request);
+
     List<CarrierLifecycleConfigDto> getLifecycleConfigs(
             String lineName,
             String productName,

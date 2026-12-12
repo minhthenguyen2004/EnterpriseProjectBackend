@@ -12,6 +12,8 @@ import java.util.List;
 @Repository
 public interface ProductConfigRepository extends JpaRepository<ProductConfig, Long> {
 
+    List<ProductConfig> findByProductNameOrderByStepAscIdAsc(String productName);
+
     List<ProductConfig> findByProductNameAndStep(String productName, Integer step);
 
     List<ProductConfig> findByProductNameAndProductTypeAndStep(String productName, String productType, Integer step);

@@ -12,6 +12,8 @@ public interface LinkCarrierRepository extends JpaRepository<LinkCarrier, Long> 
 
     Optional<LinkCarrier> findByCarrierCode(String carrierCode);
 
+    Optional<LinkCarrier> findFirstByCarrierCodeOrderByInStationTimeDescIdDesc(String carrierCode);
+
     List<LinkCarrier> findBySerialNumber(String serialNumber);
 
     Optional<LinkCarrier> findByIpAddress(String ipAddress);

@@ -13,6 +13,8 @@ public interface PrecheckStatusRepository extends JpaRepository<PrecheckStatus, 
 
     Optional<PrecheckStatus> findByCarrierCode(String carrierCode);
 
+    Optional<PrecheckStatus> findFirstByCarrierCodeOrderByPreCheckDateDescIdDesc(String carrierCode);
+
     Optional<PrecheckStatus> findByCarrierCodeAndStep(String carrierCode, Integer step);
 
     Optional<PrecheckStatus> findByIpAddress(String ipAddress);

@@ -11,6 +11,8 @@ public interface CarrierInspectionLogRepository extends JpaRepository<CarrierIns
 
     List<CarrierInspectionLog> findByCarrierCodeOrderByInspectionTimeDesc(String carrierCode);
 
+    List<CarrierInspectionLog> findTop50ByOrderByInspectionTimeDescIdDesc();
+
     List<CarrierInspectionLog> findByInspector(String inspector);
 }
 
