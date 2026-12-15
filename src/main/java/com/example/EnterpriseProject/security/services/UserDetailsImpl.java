@@ -56,6 +56,19 @@ public class UserDetailsImpl implements UserDetails {
                 .map(role -> new SimpleGrantedAuthority(role.getRoleName().name()))
                 .collect(Collectors.toList());
 
+        if (user.getPermissions() != null && !user.getPermissions().isEmpty()) {
+            user.getPermissions().stream()
+                    .map(permission -> new SimpleGrantedAuthority(permission.getCode()))
+                    .distinct()
+                    .forEach(authorityList::add);
+        } else {
+            user.getRoles().stream()
+                    .flatMap(role -> role.getPermissions().stream())
+                    .map(permission -> new SimpleGrantedAuthority(permission.getCode()))
+                    .distinct()
+                    .forEach(authorityList::add);
+        }
+
         boolean isEnabled = user.getStatus() == UserStatus.ACTIVE;
 
         UserDetailsImpl userDetails = new UserDetailsImpl(

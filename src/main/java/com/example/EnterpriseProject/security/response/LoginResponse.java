@@ -27,12 +27,19 @@ public class LoginResponse {
     @Schema(description = "List of assigned roles/authorities", example = "[\"ROLE_USER\", \"ROLE_ADMIN\"]")
     private List<String> roles;
 
+    @Schema(description = "List of assigned permission codes", example = "[\"MACHINE_STATUS:VIEW\", \"CARRIER:UNLOCK\"]")
+    private List<String> permissions;
 
     public LoginResponse(Long id, String jwtToken, String username, String cardId, List<String> roles) {
+        this(id, jwtToken, username, cardId, roles, List.of());
+    }
+
+    public LoginResponse(Long id, String jwtToken, String username, String cardId, List<String> roles, List<String> permissions) {
         this.jwtToken = jwtToken;
         this.username = username;
         this.cardId = cardId;
         this.roles = roles;
+        this.permissions = permissions;
         this.id = id;
     }
 

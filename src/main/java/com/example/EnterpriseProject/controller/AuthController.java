@@ -63,13 +63,41 @@ public class AuthController {
 
         ResponseCookie jwtCookie = jwts.generateCookieFromJwt(userDetails);
 
-        List<String> roles = userDetails.getAuthorities().stream()
+        List<String> allAuthorities = userDetails.getAuthorities().stream()
                 .map(item -> item.getAuthority())
                 .toList();
 
-        LoginResponse loginResponse = new LoginResponse(userDetails.getId(), jwtCookie.toString(), userDetails.getUsername(), userDetails.getCardId(), roles);
+        List<String> roles = allAuthorities.stream()
+                .filter(auth -> !auth.contains(":"))
+                .toList();
+
+        List<String> permissions = allAuthorities.stream()
+                .filter(auth -> auth.contains(":"))
+                .toList();
+
+        LoginResponse loginResponse = new LoginResponse(
+                userDetails.getId(), jwtCookie.toString(), userDetails.getUsername(), userDetails.getCardId(), roles, permissions
+        );
 
         return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, jwtCookie.toString()).body(loginResponse);
+    }
+
+    @Operation(summary = "Current User Info", description = "Returns current authenticated user roles and permissions.")
+    @org.springframework.web.bind.annotation.GetMapping("/me")
+    public ResponseEntity<?> getCurrentUser(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return ResponseEntity.status(401).body(new APIResponse(false, "Unauthorized"));
+        }
+        UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
+        List<String> allAuthorities = userDetails.getAuthorities().stream()
+                .map(item -> item.getAuthority())
+                .toList();
+        List<String> roles = allAuthorities.stream().filter(a -> !a.contains(":")).toList();
+        List<String> permissions = allAuthorities.stream().filter(a -> a.contains(":")).toList();
+
+        return ResponseEntity.ok(new LoginResponse(
+                userDetails.getId(), "", userDetails.getUsername(), userDetails.getCardId(), roles, permissions
+        ));
     }
 
     @Operation(summary = "User Logout", description = "Clears the authentication cookie and logs out the user.")

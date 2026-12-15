@@ -2,6 +2,7 @@ package com.example.EnterpriseProject.config;
 
 import com.example.EnterpriseProject.entity.*;
 import com.example.EnterpriseProject.repository.MachineStatusRepository;
+import com.example.EnterpriseProject.repository.PermissionRepository;
 import com.example.EnterpriseProject.repository.RoleRepository;
 import com.example.EnterpriseProject.repository.UserRepository;
 import com.example.EnterpriseProject.enums.RoleName;
@@ -46,17 +47,17 @@ public class DataInitializer {
 
     @Bean
     public CommandLineRunner initData(RoleRepository roleRepository,
+                                      PermissionRepository permissionRepository,
                                       UserRepository userRepository,
                                       MachineStatusRepository machineStatusRepository,
                                       PasswordEncoder passwordEncoder
                                       ) {
         return args -> {
-            // 1. Initialize 4 default roles
+            // 1. Initialize default roles
             List<Role> defaultRoles = List.of(
-                    new Role(RoleName.ROLE_ADMIN, "Quản trị viên hệ thống (Toàn quyền quản trị)"),
-                    new Role(RoleName.ROLE_MANAGER, "Quản lý phòng ban / bộ phận"),
-                    new Role(RoleName.ROLE_EMPLOYEE, "Nhân viên doanh nghiệp"),
-                    new Role(RoleName.ROLE_USER, "Người dùng hệ thống")
+                    new Role(RoleName.ROLE_SUPER_ADMIN, "Siêu quản trị viên hệ thống (Toàn quyền + tạo tài khoản & phân quyền)"),
+                    new Role(RoleName.ROLE_ADMIN, "Quản trị viên hệ thống (Xem, Thêm, Sửa, Xóa, Điều khiển)"),
+                    new Role(RoleName.ROLE_USER, "Người dùng hệ thống (Chủ yếu quyền Xem)")
             );
 
             for (Role role : defaultRoles) {
@@ -66,41 +67,77 @@ public class DataInitializer {
                 }
             }
 
+            Role superAdminRole = roleRepository.findByRoleName(RoleName.ROLE_SUPER_ADMIN).orElse(null);
             Role adminRole = roleRepository.findByRoleName(RoleName.ROLE_ADMIN).orElse(null);
-            Role managerRole = roleRepository.findByRoleName(RoleName.ROLE_MANAGER).orElse(null);
-            Role employeeRole = roleRepository.findByRoleName(RoleName.ROLE_EMPLOYEE).orElse(null);
             Role userRole = roleRepository.findByRoleName(RoleName.ROLE_USER).orElse(null);
+
+            // 1.1. Initialize default permissions
+            List<Permission> defaultPermissions = List.of(
+                    new Permission("AUTOLINE_MGMT:VIEW", "AUTOLINE_MGMT", "Xem quản lý dây chuyền tự động", "GET", "/api/autoline/**"),
+                    new Permission("MACHINE_STATUS:VIEW", "MACHINE_STATUS", "Xem trạng thái máy", "GET", "/api/machine-status/**"),
+                    new Permission("MACHINE_STATUS:UPDATE", "MACHINE_STATUS", "Cập nhật trạng thái máy", "PUT", "/api/machine-status/**"),
+                    new Permission("AUTOLINE_CONTROL:VIEW", "AUTOLINE_CONTROL", "Xem điều khiển dây chuyền", "GET", "/api/autoline-control/**"),
+                    new Permission("AUTOLINE_OPS:VIEW", "AUTOLINE_OPS", "Tra cứu thao tác dây chuyền", "GET", "/api/autoline-operations/**"),
+                    new Permission("CARRIER:VIEW", "CARRIER", "Xem cấu hình & trạng thái khay", "GET", "/api/carriers/**"),
+                    new Permission("CARRIER:CREATE", "CARRIER", "Thêm cấu hình khay", "POST", "/api/carriers/configs"),
+                    new Permission("CARRIER:UPDATE", "CARRIER", "Sửa/Kiểm tra/Khóa khay", "PUT", "/api/carriers/**"),
+                    new Permission("CARRIER:UNLOCK", "CARRIER", "Mở khóa khay", "POST", "/api/carriers/*/unlock"),
+                    new Permission("CARRIER:DELETE", "CARRIER", "Xóa cấu hình khay", "DELETE", "/api/carriers/configs/*"),
+                    new Permission("MACHINE_CONFIG:VIEW", "MACHINE_CONFIG", "Xem cấu hình máy", "GET", "/api/machine-configs/**"),
+                    new Permission("MACHINE_CONFIG:CREATE", "MACHINE_CONFIG", "Thêm cấu hình máy", "POST", "/api/machine-configs/**"),
+                    new Permission("MACHINE_CONFIG:UPDATE", "MACHINE_CONFIG", "Sửa cấu hình máy", "PUT", "/api/machine-configs/**"),
+                    new Permission("MACHINE_CONFIG:DELETE", "MACHINE_CONFIG", "Xóa cấu hình máy", "DELETE", "/api/machine-configs/**"),
+                    new Permission("API_LOG:VIEW", "API_LOG", "Xem lịch sử gọi API", "GET", "/api/api-request-logs/**"),
+                    new Permission("USER:CREATE", "SYSTEM", "Tạo tài khoản mới", "POST", "/api/access-control/users"),
+                    new Permission("USER:ASSIGN_ROLE", "SYSTEM", "Phân quyền người dùng", "PUT", "/api/access-control/users/*/roles"),
+                    new Permission("ROLE:UPDATE", "SYSTEM", "Bật/tắt quyền theo vai trò", "PUT", "/api/access-control/roles/*/permissions")
+            );
+
+            for (Permission perm : defaultPermissions) {
+                if (!permissionRepository.existsByCode(perm.getCode())) {
+                    permissionRepository.save(perm);
+                }
+            }
+
+            List<Permission> allPerms = permissionRepository.findAll();
+            if (userRole != null && userRole.getPermissions().isEmpty()) {
+                userRole.setPermissions(allPerms.stream()
+                        .filter(p -> p.getCode().endsWith(":VIEW"))
+                        .collect(java.util.stream.Collectors.toSet()));
+                roleRepository.save(userRole);
+            }
+            if (adminRole != null && adminRole.getPermissions().isEmpty()) {
+                adminRole.setPermissions(allPerms.stream()
+                        .filter(p -> !p.getModule().equals("SYSTEM"))
+                        .collect(java.util.stream.Collectors.toSet()));
+                roleRepository.save(adminRole);
+            }
+            if (superAdminRole != null && superAdminRole.getPermissions().isEmpty()) {
+                superAdminRole.setPermissions(new HashSet<>(allPerms));
+                roleRepository.save(superAdminRole);
+            }
 
             String defaultEncodedPassword = passwordEncoder.encode("12345678");
 
             // 2. Initialize core test accounts
             createTestUser(userRepository, defaultEncodedPassword,
                     "CARD001", "admin", "Nguyễn Quản Trị", "admin@example.com", "Ban Quản Trị",
-                    adminRole != null ? Set.of(adminRole) : Set.of());
-
-            createTestUser(userRepository, defaultEncodedPassword,
-                    "CARD002", "manager", "Trần Quản Lý", "manager@example.com", "Phòng Kỹ Thuật",
-                    managerRole != null ? Set.of(managerRole) : Set.of());
-
-            createTestUser(userRepository, defaultEncodedPassword,
-                    "CARD003", "employee", "Lê Nhân Viên", "employee@example.com", "Phòng Kinh Doanh",
-                    employeeRole != null ? Set.of(employeeRole) : Set.of());
+                    superAdminRole != null ? Set.of(superAdminRole) : Set.of());
 
             createTestUser(userRepository, defaultEncodedPassword,
                     "CARD004", "user", "Phạm Người Dùng", "user@example.com", "Khách Hàng",
                     userRole != null ? Set.of(userRole) : Set.of());
 
             // 3. Initialize 100 mock user accounts
-            generate100MockUsers(userRepository, defaultEncodedPassword, adminRole, managerRole, employeeRole, userRole);
+            generate100MockUsers(userRepository, defaultEncodedPassword, superAdminRole,  adminRole, userRole);
         };
     }
 
 
     private void generate100MockUsers(UserRepository userRepository,
                                       String defaultEncodedPassword,
+                                      Role superAdminRole,
                                       Role adminRole,
-                                      Role managerRole,
-                                      Role employeeRole,
                                       Role userRole) {
         List<User> mockUsers = new ArrayList<>();
         int userIndex = 1;
@@ -111,24 +148,6 @@ public class DataInitializer {
             String username = String.format("admin%02d", i);
             mockUsers.add(buildMockUser(userIndex, cardId, username, "Ban Giám Đốc",
                     adminRole != null ? Set.of(adminRole) : Set.of(), defaultEncodedPassword));
-        }
-
-        // 15 Manager accounts (manager01 -> manager15, CARD106 -> CARD120)
-        for (int i = 1; i <= 15; i++, userIndex++) {
-            String cardId = String.format("CARD%03d", 100 + userIndex);
-            String username = String.format("manager%02d", i);
-            String department = DEPARTMENTS[(i - 1) % DEPARTMENTS.length];
-            mockUsers.add(buildMockUser(userIndex, cardId, username, department,
-                    managerRole != null ? Set.of(managerRole) : Set.of(), defaultEncodedPassword));
-        }
-
-        // 50 Employee accounts (emp01 -> emp50, CARD121 -> CARD170)
-        for (int i = 1; i <= 50; i++, userIndex++) {
-            String cardId = String.format("CARD%03d", 100 + userIndex);
-            String username = String.format("emp%02d", i);
-            String department = DEPARTMENTS[(i - 1) % DEPARTMENTS.length];
-            mockUsers.add(buildMockUser(userIndex, cardId, username, department,
-                    employeeRole != null ? Set.of(employeeRole) : Set.of(), defaultEncodedPassword));
         }
 
         // 30 User accounts (user01 -> user30, CARD171 -> CARD200)

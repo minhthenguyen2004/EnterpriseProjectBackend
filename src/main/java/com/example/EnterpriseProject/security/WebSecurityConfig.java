@@ -29,6 +29,9 @@ public class WebSecurityConfig {
     @Autowired
     private AuthEntryPoint unauthorizedHandler;
 
+    @Autowired
+    private DynamicAuthorizationManager dynamicAuthorizationManager;
+
     @Bean
     public AuthTokenFilter authenticationJwtTokenFilter() {
         return new AuthTokenFilter();
@@ -61,14 +64,27 @@ public class WebSecurityConfig {
         http.authorizeHttpRequests((requests)
 
                 -> requests.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                .requestMatchers("/api/auth/**").permitAll()
+
+                // 1. Public endpoints
+                .requestMatchers("/api/auth/login", "/api/auth/logout").permitAll()
                 .requestMatchers("/api/public/**").permitAll()
-                .requestMatchers("/v2/api-docs", "/v3/api-docs", "/v3/api-docs/**").permitAll()
-                .requestMatchers("/swagger-ui", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                .requestMatchers("/swagger-resources/**", "/configuration/**", "/webjars/**").permitAll()
+                .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                 .requestMatchers("/favicon.ico", "/error").permitAll()
-                .requestMatchers("/api/admin/**").hasAnyRole("ADMIN", "MANAGER", "EMPLOYEE")
-                .anyRequest().authenticated());
+
+
+                // 2. Authenticated user info
+                .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
+
+
+                // 3. Access Control (Admin & Super Admin)
+                .requestMatchers(HttpMethod.GET, "/api/access-control/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/access-control/users").hasRole("SUPER_ADMIN")
+                .requestMatchers(HttpMethod.PUT, "/api/access-control/users/*/roles", "/api/access-control/users/*/permissions", "/api/access-control/roles/*/permissions", "/api/access-control/permissions/*/mapping").hasRole("SUPER_ADMIN")
+                .requestMatchers(HttpMethod.PUT, "/api/access-control/users/*").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                .requestMatchers(HttpMethod.PATCH, "/api/access-control/users/*/status").hasAnyRole("ADMIN", "SUPER_ADMIN")
+
+                // 4. All business endpoints go through DynamicAuthorizationManager (checks per-user permissions)
+                .anyRequest().access(dynamicAuthorizationManager));
 
         http.csrf(csrf -> csrf.disable());
 
