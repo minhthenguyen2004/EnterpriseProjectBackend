@@ -103,6 +103,18 @@ public class AccessControlController {
         return ResponseEntity.ok(new APIResponse(true, "Updated user info successfully"));
     }
 
+    @Operation(summary = "Delete a user account")
+    @DeleteMapping("/users/{userId}")
+    public ResponseEntity<?> deleteUser(@PathVariable Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+        user.getRoles().clear();
+        user.getPermissions().clear();
+        userRepository.save(user);
+        userRepository.delete(user);
+        return ResponseEntity.ok(new APIResponse(true, "Deleted user successfully"));
+    }
+
     @Operation(summary = "Assign roles to a user")
     @PutMapping("/users/{userId}/roles")
     public ResponseEntity<?> updateUserRoles(@PathVariable Long userId, @RequestBody List<Long> roleIds) {

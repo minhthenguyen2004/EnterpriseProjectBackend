@@ -31,14 +31,6 @@ public class DynamicAuthorizationManager implements AuthorizationManager<Request
             return new AuthorizationDecision(false);
         }
 
-        // ROLE_SUPER_ADMIN có toàn quyền
-        boolean isAdmin = authentication.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority)
-                .anyMatch(auth -> "ROLE_SUPER_ADMIN".equals(auth) || "ROLE_ADMIN".equals(auth));
-        if (isAdmin) {
-            return new AuthorizationDecision(true);
-        }
-
         HttpServletRequest request = context.getRequest();
         String method = request.getMethod();
         String path = request.getRequestURI();

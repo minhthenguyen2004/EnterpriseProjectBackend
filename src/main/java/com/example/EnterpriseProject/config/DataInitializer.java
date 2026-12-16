@@ -88,6 +88,7 @@ public class DataInitializer {
                     new Permission("MACHINE_CONFIG:UPDATE", "MACHINE_CONFIG", "Sửa cấu hình máy", "PUT", "/api/machine-configs/**"),
                     new Permission("MACHINE_CONFIG:DELETE", "MACHINE_CONFIG", "Xóa cấu hình máy", "DELETE", "/api/machine-configs/**"),
                     new Permission("API_LOG:VIEW", "API_LOG", "Xem lịch sử gọi API", "GET", "/api/api-request-logs/**"),
+                    new Permission("ACCESS_CONTROL:VIEW", "SYSTEM", "Xem phân quyền hệ thống", "GET", "/api/access-control/**"),
                     new Permission("USER:CREATE", "SYSTEM", "Tạo tài khoản mới", "POST", "/api/access-control/users"),
                     new Permission("USER:ASSIGN_ROLE", "SYSTEM", "Phân quyền người dùng", "PUT", "/api/access-control/users/*/roles"),
                     new Permission("ROLE:UPDATE", "SYSTEM", "Bật/tắt quyền theo vai trò", "PUT", "/api/access-control/roles/*/permissions")

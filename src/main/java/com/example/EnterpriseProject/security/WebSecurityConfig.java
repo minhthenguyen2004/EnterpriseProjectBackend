@@ -76,14 +76,7 @@ public class WebSecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
 
 
-                // 3. Access Control (Admin & Super Admin)
-                .requestMatchers(HttpMethod.GET, "/api/access-control/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.POST, "/api/access-control/users").hasRole("SUPER_ADMIN")
-                .requestMatchers(HttpMethod.PUT, "/api/access-control/users/*/roles", "/api/access-control/users/*/permissions", "/api/access-control/roles/*/permissions", "/api/access-control/permissions/*/mapping").hasRole("SUPER_ADMIN")
-                .requestMatchers(HttpMethod.PUT, "/api/access-control/users/*").hasAnyRole("ADMIN", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.PATCH, "/api/access-control/users/*/status").hasAnyRole("ADMIN", "SUPER_ADMIN")
-
-                // 4. All business endpoints go through DynamicAuthorizationManager (checks per-user permissions)
+                // 3. All business & access-control endpoints go through DynamicAuthorizationManager (checks per-user permissions)
                 .anyRequest().access(dynamicAuthorizationManager));
 
         http.csrf(csrf -> csrf.disable());
