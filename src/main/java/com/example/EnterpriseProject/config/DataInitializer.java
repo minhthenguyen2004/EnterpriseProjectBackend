@@ -120,7 +120,7 @@ public class DataInitializer {
 
             String defaultEncodedPassword = passwordEncoder.encode("12345678");
 
-            // 2. Initialize core test accounts
+            // 2. Initialize 2 core accounts (CARD001 = SUPER_ADMIN, CARD004 = USER)
             createTestUser(userRepository, defaultEncodedPassword,
                     "CARD001", "admin", "Nguyễn Quản Trị", "admin@example.com", "Ban Quản Trị",
                     superAdminRole != null ? Set.of(superAdminRole) : Set.of());
@@ -128,9 +128,6 @@ public class DataInitializer {
             createTestUser(userRepository, defaultEncodedPassword,
                     "CARD004", "user", "Phạm Người Dùng", "user@example.com", "Khách Hàng",
                     userRole != null ? Set.of(userRole) : Set.of());
-
-            // 3. Initialize 100 mock user accounts
-            generate100MockUsers(userRepository, defaultEncodedPassword, superAdminRole,  adminRole, userRole);
         };
     }
 
@@ -215,6 +212,13 @@ public class DataInitializer {
             user.setDepartment(department);
             user.setStatus(UserStatus.ACTIVE);
             user.setRoles(new HashSet<>(roles));
+            Set<Permission> rolePerms = new HashSet<>();
+            for (Role r : roles) {
+                if (r.getPermissions() != null) {
+                    rolePerms.addAll(r.getPermissions());
+                }
+            }
+            user.setPermissions(rolePerms);
             userRepository.save(user);
         }
     }

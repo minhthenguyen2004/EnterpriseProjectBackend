@@ -18,6 +18,7 @@ public class AlabelProcessLookupDto {
     private String modelCode;
     private String carrierId;
     private String carrierStatus;
+    private String lineName;
     private String currentStation;
     private String currentStationName;
     private String routerStep;
@@ -26,6 +27,8 @@ public class AlabelProcessLookupDto {
     private KeypartsCountDto keypartsCount;
     private String lastUpdated;
     private List<RouteHistoryItemDto> routeHistory;
+    private List<java.util.Map<String, String>> steps;
+    private List<java.util.Map<String, String>> keyparts;
 
     @Data
     @Builder

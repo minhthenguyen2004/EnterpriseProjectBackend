@@ -67,6 +67,7 @@ public class WebSecurityConfig {
 
                 // 1. Public endpoints
                 .requestMatchers("/api/auth/login", "/api/auth/logout").permitAll()
+                .requestMatchers(HttpMethod.PUT, "/api/machine-status/*/status").permitAll()
                 .requestMatchers("/api/public/**").permitAll()
                 .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                 .requestMatchers("/favicon.ico", "/error").permitAll()

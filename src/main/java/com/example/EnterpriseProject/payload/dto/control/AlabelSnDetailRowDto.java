@@ -16,5 +16,14 @@ public class AlabelSnDetailRowDto {
     private String station;
     private String updatedAt;
     private String status;
+    private String productName;
+    private String productType;
+    private String lineName;
+    private Integer step;
+    private String serialNumber;
+    private String carrierCode;
+    private String yieldDisplay;
+    private String empNo;
+    private String ipAddress;
 }
 

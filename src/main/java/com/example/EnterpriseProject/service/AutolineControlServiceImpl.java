@@ -44,6 +44,7 @@ public class AutolineControlServiceImpl implements AutolineControlService {
     private final ErrorLogRepository errorLogRepository;
     private final ActionLogRepository actionLogRepository;
     private final ObjectMapper objectMapper;
+    private final StepConfigRepository stepConfigRepository;
 
     /**
      * Nạp danh mục bộ lọc động từ CSDL, có lọc theo customer / mode (switch | adapter).
@@ -262,13 +263,59 @@ public class AutolineControlServiceImpl implements AutolineControlService {
                         .build())
                 .toList();
 
+        SnDetail stepSource = "carrier".equalsIgnoreCase(normalizedType) ? anchor : latestRun;
+        String targetLine = safeStr(stepSource.getLineName());
+        String targetProduct = safeStr(stepSource.getProductName());
+        String targetProductType = !isBlank(stepSource.getProductType()) ? stepSource.getProductType() : detectedModel;
+
+        List<Map<String, String>> steps = machineConfigRepository.findAllByOrderByIdAsc().stream()
+                .filter(mc -> mc.getStep() != null)
+                .filter(mc -> isBlank(targetLine) || (!isBlank(mc.getLineName()) && targetLine.equalsIgnoreCase(mc.getLineName().trim())))
+                .filter(mc -> isBlank(targetProduct) || (!isBlank(mc.getProductName()) && targetProduct.equalsIgnoreCase(mc.getProductName().trim())))
+                .filter(mc -> isBlank(targetProductType) || (!isBlank(mc.getProductType()) && targetProductType.equalsIgnoreCase(mc.getProductType().trim())))
+                .sorted(Comparator.comparing(MachineConfig::getStep))
+                .collect(java.util.stream.Collectors.toMap(
+                        mc -> String.format("%03d", mc.getStep()),
+                        mc -> {
+                            String stepStr = String.format("%03d", mc.getStep());
+                            String stationName = !isBlank(mc.getGroupName()) ? mc.getGroupName() : safeStr(mc.getMachineName());
+                            return Map.of(
+                                    "step", stepStr,
+                                    "label", "Step " + stepStr + (!isBlank(stationName) ? " - " + stationName : "")
+                            );
+                        },
+                        (a, b) -> a,
+                        java.util.LinkedHashMap::new
+                ))
+                .values().stream().toList();
+
+        List<ProductConfig> matchedProductConfigs = !isBlank(targetProduct)
+                ? productConfigRepository.findByProductNameOrderByStepAscIdAsc(targetProduct).stream()
+                        .filter(pc -> isBlank(targetProductType) || isBlank(pc.getProductType())
+                                || targetProductType.equalsIgnoreCase(pc.getProductType().trim()))
+                        .toList()
+                : List.of();
+
+        List<Map<String, String>> keyparts = matchedProductConfigs.stream()
+                .filter(pc -> !isBlank(pc.getKeyName()) || !isBlank(pc.getDisplayName()))
+                .map(pc -> {
+                    String name = !isBlank(pc.getDisplayName()) ? pc.getDisplayName() : pc.getKeyName();
+                    String stepLabel = pc.getStep() != null ? "Step " + String.format("%03d", pc.getStep()) : "";
+                    return Map.of(
+                            "id", String.valueOf(pc.getId()),
+                            "label", name + (!isBlank(stepLabel) ? " (" + stepLabel + ")" : "")
+                    );
+                })
+                .toList();
+
         return AlabelProcessLookupDto.builder()
-                .identifier(trimmed)
+                .identifier(!isBlank(sn) ? sn : trimmed)
                 .type(normalizedType)
                 .detectedModel(detectedModel)
                 .modelCode(detectedModel)
                 .carrierId(carrierId)
                 .carrierStatus(carrierStatus)
+                .lineName(safeStr(stepSource.getLineName()))
                 .currentStation(!isBlank(latestRun.getGroupName()) ? latestRun.getGroupName() : safeStr(latestRun.getMachineName()))
                 .currentStationName(safeStr(latestRun.getMachineName()))
                 .routerStep(latestRun.getStep() != null ? String.format("%03d", latestRun.getStep()) : "-")
@@ -280,6 +327,8 @@ public class AutolineControlServiceImpl implements AutolineControlService {
                         .build())
                 .lastUpdated(latestRun.getInStationTime() != null ? TIME_ONLY_FMT.format(latestRun.getInStationTime()) : "-")
                 .routeHistory(routeHistory)
+                .steps(steps)
+                .keyparts(keyparts)
                 .build();
     }
 
@@ -300,52 +349,43 @@ public class AutolineControlServiceImpl implements AutolineControlService {
                 : snDetailRepository.findBySerialNumber(trimmed);
 
         List<SnDetail> filtered = runs.stream()
-                .filter(r -> isBlank(model) || (!isBlank(r.getProductName()) && model.trim().equalsIgnoreCase(r.getProductName().trim())))
+                .filter(r -> isBlank(model)
+                        || (!isBlank(r.getProductName()) && model.trim().equalsIgnoreCase(r.getProductName().trim()))
+                        || (!isBlank(r.getProductType()) && model.trim().equalsIgnoreCase(r.getProductType().trim())))
                 .sorted(Comparator.comparing(SnDetail::getInStationTime, Comparator.nullsLast(Comparator.reverseOrder()))
                         .thenComparing(SnDetail::getId, Comparator.reverseOrder()))
                 .limit(limit)
                 .toList();
-
-        Map<Long, String> keyNames = productConfigRepository.findAll().stream()
-                .collect(Collectors.toMap(
-                        ProductConfig::getId,
-                        pc -> !isBlank(pc.getDisplayName()) ? pc.getDisplayName() : safeStr(pc.getKeyName()),
-                        (a, b) -> a
-                ));
 
         List<AlabelSnDetailRowDto> rows = new ArrayList<>();
         for (SnDetail run : filtered) {
             String stationLabel = !isBlank(run.getGroupName()) ? run.getGroupName() : safeStr(run.getMachineName());
             String updatedStr = run.getInStationTime() != null ? DATETIME_FMT.format(run.getInStationTime()) : "-";
             String status = resolveRunStatus(run);
+            String yieldStr = (run.getPassQty() != null ? run.getPassQty() : 0) + ":"
+                    + (run.getGoodQty() != null ? run.getGoodQty() : 0) + ":"
+                    + (run.getFailQty() != null ? run.getFailQty() : 0);
+            String ipOrMachine = !isBlank(run.getIpAddress()) ? run.getIpAddress() : safeStr(run.getMachineName());
 
-            List<SnDetailData> datas = snDetailDataRepository.findBySnDetail(run);
-            if (datas.isEmpty()) {
-                rows.add(AlabelSnDetailRowDto.builder()
-                        .id(run.getId())
-                        .key("STEP_" + (run.getStep() != null ? run.getStep() : 0))
-                        .value(safeStr(run.getSerialNumber()) + (isBlank(run.getCarrierCode()) ? "" : " | " + run.getCarrierCode()))
-                        .station(stationLabel)
-                        .updatedAt(updatedStr)
-                        .status(status)
-                        .build());
-            } else {
-                for (SnDetailData d : datas) {
-                    rows.add(AlabelSnDetailRowDto.builder()
-                            .id(d.getId())
-                            .key(keyNames.getOrDefault(d.getIdKey(), "KEY #" + d.getIdKey()))
-                            .value(!isBlank(d.getValue()) ? d.getValue() : safeStr(d.getValueMax()))
-                            .station(stationLabel)
-                            .updatedAt(updatedStr)
-                            .status(status)
-                            .build());
-                }
-            }
-            if (rows.size() >= limit) {
-                break;
-            }
+            rows.add(AlabelSnDetailRowDto.builder()
+                    .id(run.getId())
+                    .key("STEP_" + (run.getStep() != null ? run.getStep() : 0))
+                    .value(safeStr(run.getSerialNumber()))
+                    .station(stationLabel)
+                    .updatedAt(updatedStr)
+                    .status(status)
+                    .productName(safeStr(run.getProductName()))
+                    .productType(safeStr(run.getProductType()))
+                    .lineName(safeStr(run.getLineName()))
+                    .step(run.getStep())
+                    .serialNumber(safeStr(run.getSerialNumber()))
+                    .carrierCode(safeStr(run.getCarrierCode()))
+                    .yieldDisplay(yieldStr)
+                    .empNo(safeStr(run.getEmployeeId()))
+                    .ipAddress(ipOrMachine)
+                    .build());
         }
-        return rows.size() > limit ? rows.subList(0, limit) : rows;
+        return rows;
     }
 
     /**

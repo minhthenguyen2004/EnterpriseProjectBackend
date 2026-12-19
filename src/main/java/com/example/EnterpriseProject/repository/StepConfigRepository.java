@@ -14,6 +14,8 @@ public interface StepConfigRepository extends JpaRepository<StepConfig, Long> {
 
     List<StepConfig> findByProductNameAndProductType(String productName, String productType);
 
+    List<StepConfig> findByProductTypeOrderByStepAsc(String productType);
+
     Optional<StepConfig> findByProductNameAndProductTypeAndStep(String productName, String productType, Integer step);
 
     List<StepConfig> findByLineName(String lineName);
