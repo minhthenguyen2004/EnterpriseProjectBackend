@@ -36,7 +36,14 @@ public class ApiRequestLoggingFilter extends OncePerRequestFilter {
         if (path == null || !path.startsWith("/api/")) {
             return true;
         }
-        return path.startsWith("/api/api-request-logs");
+        // Chỉ log các request JSON gửi từ máy móc trong xưởng, bỏ qua các API quản trị/web UI
+        if (path.startsWith("/api/api-request-logs")
+                || path.startsWith("/api/auth")
+                || path.startsWith("/api/access-control")) {
+            return true;
+        }
+        String contentType = request.getContentType();
+        return contentType == null || !contentType.toLowerCase().contains("application/json");
     }
 
     @Override

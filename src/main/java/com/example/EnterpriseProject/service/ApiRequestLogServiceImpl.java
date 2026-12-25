@@ -57,6 +57,7 @@ public class ApiRequestLogServiceImpl implements ApiRequestLogService {
         );
 
         List<ApiRequestLogItemDto> items = rows.stream()
+                .filter(this::isMachineJsonRequest)
                 .map(this::toDto)
                 .toList();
 
@@ -79,6 +80,15 @@ public class ApiRequestLogServiceImpl implements ApiRequestLogService {
                 .errorCount(errorCount)
                 .avgProcessingTimeMs(avgProcessingTimeMs)
                 .build();
+    }
+
+    private boolean isMachineJsonRequest(ApiRequestLog entity) {
+        String url = entity.getUrl() != null ? entity.getUrl() : "";
+        if (url.startsWith("/api/auth") || url.startsWith("/api/access-control") || url.startsWith("/api/api-request-logs")) {
+            return false;
+        }
+        String body = entity.getRequestBody() != null ? entity.getRequestBody().trim() : "";
+        return body.startsWith("{") || body.startsWith("[");
     }
 
     private ApiRequestLogItemDto toDto(ApiRequestLog entity) {

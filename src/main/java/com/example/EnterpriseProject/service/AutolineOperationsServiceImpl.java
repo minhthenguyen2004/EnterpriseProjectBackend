@@ -240,9 +240,13 @@ public class AutolineOperationsServiceImpl implements AutolineOperationsService 
         String stationName = run != null && !isBlank(run.getMachineName())
                 ? run.getMachineName()
                 : (mc != null ? safeStr(mc.getMachineName()) : "Step " + stepNum);
-        String groupName = run != null && !isBlank(run.getGroupName())
+        String rawGroupName = run != null && !isBlank(run.getGroupName())
                 ? run.getGroupName()
                 : (mc != null ? safeStr(mc.getGroupName()) : "");
+        String hostName = mc != null ? safeStr(mc.getHostName()) : "";
+        String groupName = (!isBlank(hostName) && !isBlank(rawGroupName))
+                ? hostName + " (" + rawGroupName + ")"
+                : (!isBlank(hostName) ? hostName : rawGroupName);
         String errCode = run != null && !isBlank(run.getErrorCode()) ? run.getErrorCode().trim() : null;
 
         return AutolineOperationLookupDto.RoutingStepDto.builder()
